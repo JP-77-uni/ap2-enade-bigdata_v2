@@ -57,3 +57,22 @@ curl -fsS --cacert "$CA" \
 
 echo
 echo "Roles e mappings Elasticsearch configurados."
+
+echo
+echo "Configurando role exclusiva do indexador..."
+curl -fsS --cacert "$CA" \
+    -u "elastic:${ELASTICSEARCH_PASSWORD}" \
+    -X PUT "$ES_URL/_security/role/enade_ingestor" \
+    -H 'Content-Type: application/json' \
+    -d '{"cluster":[],"indices":[{"names":["enade-*"],"privileges":["write","create_index","view_index_metadata"],"allow_restricted_indices":false}]}'
+
+echo
+echo "Configurando mapping do principal api..."
+curl -fsS --cacert "$CA" \
+    -u "elastic:${ELASTICSEARCH_PASSWORD}" \
+    -X PUT "$ES_URL/_security/role_mapping/mapping_enade_ingestor" \
+    -H 'Content-Type: application/json' \
+    -d '{"enabled":true,"roles":["enade_ingestor"],"rules":{"all":[{"field":{"username":"api/api"}},{"field":{"realm.name":"kerb1"}}]}}'
+
+echo
+echo "Role e mapping do indexador configurados."

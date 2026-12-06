@@ -85,8 +85,9 @@ chown 1000:0 "${KEYTAB_DIR}/elasticsearch.keytab"
 chmod 0400 "${KEYTAB_DIR}/kafka.keytab"
 chmod 0400 "${KEYTAB_DIR}/elasticsearch.keytab"
 
-# A API mantém acesso restrito ao root até definirmos seu UID.
-chmod 0600 "${KEYTAB_DIR}/api.keytab"
+# A API executa com UID 1001 e acesso exclusivo ao seu keytab.
+chown 1001:1001 "${KEYTAB_DIR}/api.keytab"
+chmod 0400 "${KEYTAB_DIR}/api.keytab"
 
 echo "Principals e keytabs verificados sem rotacionar chaves existentes."
 
