@@ -36,3 +36,26 @@ Na execução validada, 127 documentos foram identificados; 42 foram extraídos 
 ### Fontes oficiais
 - https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enade/provas-e-gabaritos
 - https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enade-das-licenciaturas/provas-e-gabaritos
+
+
+## Frontend — Fase 6
+
+Interface React 19 + Vite para consulta ao acervo ENADE.
+
+Funcionalidades: filtros por texto, ano, tipo de documento, modalidade, tipo de questão e registro; paginação; metadados e links das fontes; indicador de disponibilidade da API.
+
+### Execução
+
+`docker compose up -d api frontend`
+
+Frontend: http://localhost:8080
+
+API: http://localhost:8000
+
+Documentação: http://localhost:8000/docs
+
+O Nginx encaminha as requisições do frontend para a API. A API utiliza identidade técnica de leitura do Elasticsearch. Esta fase não implementa autenticação individual.
+
+### Desenvolvimento
+
+`cd frontend && npm ci && npm run dev`

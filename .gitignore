@@ -21,3 +21,7 @@ metricas/*.json
 
 # Dados gerados pela coleta e extração
 data/processed/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
