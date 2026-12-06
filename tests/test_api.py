@@ -92,13 +92,13 @@ class ApiTests(unittest.TestCase):
         filters = payload["query"]["bool"]["filter"]
 
         self.assertIn(
-            {"term": {"source_role.keyword": "exam"}},
+            {"term": {"source_role": "exam"}},
             filters,
         )
 
         # document_type continua sendo somente um filtro de pesquisa.
         self.assertIn(
-            {"term": {"document_type.keyword": "gabarito"}},
+            {"term": {"document_type": "gabarito"}},
             filters,
         )
 
@@ -126,9 +126,74 @@ class ApiTests(unittest.TestCase):
         filters = payload["query"]["bool"]["filter"]
 
         self.assertNotIn(
-            {"term": {"source_role.keyword": "exam"}},
+            {"term": {"source_role": "exam"}},
             filters,
         )
+
+
+    @patch.object(main.redis_client, "setex")
+    @patch.object(main.redis_client, "incr")
+    @patch.object(main.redis_client, "get", return_value=None)
+    @patch.object(main.es_session, "post")
+    def test_questions_area_course_competency_and_highlight(self, post, cache_get, cache_incr, cache_set):
+        response = Mock()
+        response.json.return_value = {
+            "hits": {"total": {"value": 1}, "hits": [
+                {"_id": "q1", "_source": {"text": "Ética profissional"},
+                 "highlight": {"text": ["<mark>Ética</mark> profissional"]}}
+            ]}
+        }
+        post.return_value = response
+        result = main.list_questions(
+            q="ética", area="Computação", course="Sistemas de Informação",
+            competency="analisar", knowledge_object="ética", user={"role": "professor"}
+        )
+        payload = post.call_args.kwargs["json"]
+        filters = payload["query"]["bool"]["filter"]
+        self.assertIn({"term": {"area": "Computação"}}, filters)
+        self.assertIn({"term": {"course": "Sistemas de Informação"}}, filters)
+        self.assertIn({"term": {"competencies": "analisar"}}, filters)
+        self.assertIn({"term": {"knowledge_objects": "ética"}}, filters)
+        self.assertIn("highlight", payload)
+        self.assertEqual(result["items"][0]["highlights"]["text"][0], "<mark>Ética</mark> profissional")
+        cache_set.assert_called_once()
+
+    @patch.object(main.redis_client, "get", side_effect=["0", '{"total": 1, "page": 1, "per_page": 10, "pages": 1, "items": [], "cache": {"hit": false}}'])
+    @patch.object(main.redis_client, "incr")
+    @patch.object(main.es_session, "post")
+    def test_questions_uses_redis_cache(self, post, cache_incr, cache_get):
+        result = main.list_questions(user={"role": "professor"})
+        self.assertTrue(result["cache"]["hit"])
+        post.assert_not_called()
+
+    @patch.object(main, "_get_document", return_value={"id": "answer1", "source_role": "answer_key"})
+    def test_student_cannot_add_answer_key_to_cart(self, get_document):
+        with self.assertRaises(HTTPException) as error:
+            main.add_cart_item(
+                main.CartItemRequest(document_id="answer1"),
+                session_id="session123", user={"role": "aluno"}
+            )
+        self.assertEqual(error.exception.status_code, 403)
+
+    @patch.object(main.redis_client, "expire")
+    @patch.object(main.redis_client, "rpush")
+    @patch.object(main.redis_client, "lrange", return_value=[])
+    @patch.object(main, "_get_document", return_value={"id": "exam1", "source_role": "exam"})
+    def test_student_can_add_exam_to_session_cart(self, get_document, lrange, rpush, expire):
+        result = main.add_cart_item(
+            main.CartItemRequest(document_id="exam1"),
+            session_id="session123", user={"role": "aluno"}
+        )
+        self.assertTrue(result["added"])
+        rpush.assert_called_once_with("cart:session123", "exam1")
+        expire.assert_called_once()
+
+    @patch.object(main.redis_client, "get", side_effect=["7", "3"])
+    def test_cache_metrics_calculate_hit_rate(self, cache_get):
+        result = main.get_cache_metrics(user={"role": "professor"})
+        self.assertEqual(result["hits"], 7)
+        self.assertEqual(result["misses"], 3)
+        self.assertEqual(result["hit_rate"], 0.7)
 
     def test_invalid_role_is_forbidden(self):
         with self.assertRaises(HTTPException) as error:

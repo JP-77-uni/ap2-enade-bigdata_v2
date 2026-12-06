@@ -89,12 +89,16 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       KERBEROS_REALM: ${KERBEROS_REALM}
       KAFKA_TOPIC: enade.questions
       KAFKA_GROUP_ID: enade-elasticsearch-indexer
       ELASTICSEARCH_URL: https://elasticsearch:9200
       ELASTICSEARCH_CA: /etc/ssl/certs/enade-http-ca.crt
+      ELASTICSEARCH_INDEX: enade-questions-v2
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
     volumes:
       - security_data:/etc/security/keytabs:ro
       - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
@@ -123,7 +127,9 @@ services:
       KERBEROS_REALM: ${KERBEROS_REALM}
       ELASTICSEARCH_URL: https://elasticsearch:9200
       ELASTICSEARCH_CA: /etc/ssl/certs/enade-http-ca.crt
-      ELASTICSEARCH_INDEX: enade-questions
+      ELASTICSEARCH_INDEX: enade-questions-v2
+      QUERY_CACHE_TTL_SECONDS: ${QUERY_CACHE_TTL_SECONDS:-60}
+      CART_MAX_ITEMS: ${CART_MAX_ITEMS:-100}
       LDAP_URL: ldap://ldap:389
       LDAP_BASE_DN: dc=enade,dc=local
       LDAP_ADMIN_DN: cn=admin,dc=enade,dc=local

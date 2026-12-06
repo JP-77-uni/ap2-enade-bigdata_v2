@@ -85,7 +85,7 @@ services:
       - --maxmemory
       - ${REDIS_MAXMEMORY:-256mb}
       - --maxmemory-policy
-      - allkeys-lru
+      - volatile-ttl
       - --requirepass
       - ${REDIS_PASSWORD}
     volumes:

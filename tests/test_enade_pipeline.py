@@ -10,6 +10,7 @@ from src.collector.enade_pipeline import (
     classify_source_role,
     extract_questions,
     find_year,
+    infer_course,
     make_record,
 )
 
@@ -67,6 +68,37 @@ class EnadePipelineTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 self.assertEqual(classify_source_role(filename), expected)
 
+    def test_infer_course_from_official_description(self):
+        self.assertEqual(
+            infer_course("Prova de Sistemas de Informação 2024"),
+            "Sistemas de Informação",
+        )
+        self.assertIsNone(infer_course("Documento sem curso identificável"))
+
+    def test_infer_course_from_real_pdf_filenames(self):
+        cases = {
+            "2023_PV_engenharia_da_computacao.pdf": "Engenharia de Computação",
+            "2026_ciencia_da_computacao_PV_1.pdf": "Ciência da Computação",
+            "2019/engenharia_de_computacao.pdf": "Engenharia de Computação",
+            "sistemas_de_informacao.pdf": "Sistemas de Informação",
+            "23ad61dd_ENGENHARIA_COMPUTACAO.pdf": "Engenharia de Computação",
+            "2026_analise_desenvolvimento_sistemas_PV_1.pdf": "Análise e Desenvolvimento de Sistemas",
+            "2026_gestao_tecnologia_informacao_GB_1.pdf": "Gestão da Tecnologia da Informação",
+            "2021_bacharelado_ciencia_computacao.pdf": "Ciência da Computação",
+            "2021_licenciatura_ciencia_computacao.pdf": "Ciência da Computação",
+            "2021_PV_bacharelado_sistema_informacao.pdf": "Sistemas de Informação",
+            "2021_GB_bacharelado_sistema_informacao.pdf": "Sistemas de Informação",
+            "2021_PV_tecnologia_redes_computadores.pdf": "Redes de Computadores",
+            "tecnologia_em_redes_computadores.pdf": "Redes de Computadores",
+            "TECNOLOGIA_REDES_COMPUTADORES.pdf": "Redes de Computadores",
+        }
+        for filename, expected in cases.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(infer_course(filename), expected)
+
+        self.assertIsNone(infer_course("2026_Computacao_PV_1.pdf"))
+        self.assertIsNone(infer_course("COMPUTACAO.pdf"))
+
     def test_record_metadata_and_hash(self):
         record = make_record(
             "QUESTÃO 1\nEnunciado de teste",
@@ -107,6 +139,8 @@ class EnadePipelineTests(unittest.TestCase):
             self.assertEqual(records[1]["question_number"], 2)
             self.assertIn("primeira questão", records[0]["text"])
             self.assertIn("segunda questão", records[1]["text"])
+            self.assertEqual(records[0]["extraction_method"], "text")
+            self.assertFalse(records[0]["has_visual_elements"])
 
     def test_pdf_without_question_markers_falls_back_to_pages(self):
         with tempfile.TemporaryDirectory() as directory:
