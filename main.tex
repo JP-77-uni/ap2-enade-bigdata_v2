@@ -270,7 +270,7 @@ A API respondeu com HTTP 200 na rota de saúde. A documentação OpenAPI também
 
 A consulta de indicadores retornou 3.884 registros, enquanto a consulta paginada permitiu recuperar os dados em páginas.
 
-Foram adicionados cinco testes automatizados específicos para o consumidor Kafka: indexação bem-sucedida com commit, encaminhamento de JSON inválido à DLQ, ausência de commit diante de falha transitória do Elasticsearch, ausência de commit quando a publicação na DLQ não é confirmada e determinismo do identificador de documento. Os cinco testes foram aprovados. Além disso, o teste integrado confirmou o envio efetivo de uma mensagem inválida à DLQ e a confirmação posterior do offset original.
+Foram adicionados cinco testes automatizados específicos para o consumidor Kafka: indexação bem-sucedida com commit, encaminhamento de JSON inválido à DLQ, ausência de commit diante de falha transitória do Elasticsearch, ausência de commit quando a publicação na DLQ não é confirmada e determinismo do identificador de documento. Os cinco testes foram aprovados. No conjunto do projeto, foram aprovados 21 testes automatizados, além de 10 subtestes. Além disso, o teste integrado confirmou o envio efetivo de uma mensagem inválida à DLQ e a confirmação posterior do offset original.
 
 \subsection{Latência da API}
 
@@ -309,34 +309,30 @@ Esses valores representam medições pontuais do ambiente de desenvolvimento. O 
 
 \subsection{Limitações da avaliação}
 
-As métricas de extração disponíveis registram a quantidade de documentos, páginas e registros processados, mas não armazenam horários de início e término nem duração total da operação. Por esse motivo, não é possível calcular retrospectivamente uma taxa confiável de registros por segundo.
+As métricas disponíveis registram documentos, páginas e registros processados, mas não incluem duração total nem timestamps suficientes para calcular retrospectivamente a vazão em documentos por segundo. O lag zero do Kafka é uma observação pontual, não uma medida de throughput. O teste de API foi sequencial, sem carga concorrente. Também não foi medida taxa de acerto de cache: o Redis gerencia sessões, não consultas.
 
-Da mesma forma, a observação de lag zero no Kafka representa apenas o estado do grupo de consumidores no momento da consulta. Ela não permite concluir qual foi a vazão do processamento.
+A amostra manual contém 50 registros, sendo 45 questões e cinco registros de página. Portanto, não atende ao requisito de pelo menos 50 questões e deve ser interpretada como análise exploratória, não como validação semântica representativa.
 
-Uma avaliação mais abrangente deverá incluir instrumentação temporal no pipeline, testes concorrentes da API, monitoramento contínuo do consumidor e medições de utilização de CPU, memória e armazenamento.
+Uma avaliação mais abrangente deverá incluir instrumentação temporal do pipeline, amostra de pelo menos 50 questões, testes concorrentes da API, monitoramento do consumidor e métricas de CPU, memória e armazenamento.
 
 \section{Limitações e Trabalhos Futuros}
 
-Apesar dos resultados alcançados, algumas limitações foram identificadas.
+A extração utiliza o texto digital dos PDFs por meio do PyMuPDF. Não há OCR para páginas digitalizadas nem processamento específico de fórmulas, diagramas ou outros elementos visuais. A segmentação e a classificação dependem de padrões textuais e podem gerar registros não classificados ou exigir revisão. Os metadados de área e curso não são preenchidos pelo extrator, e os campos de competências e objetos de conhecimento permanecem vazios.
 
-A primeira está relacionada à validação semântica dos textos extraídos. A extração textual foi concluída sem falhas registradas, mas isso não garante que todos os enunciados, alternativas, tabelas e elementos visuais tenham sido interpretados corretamente.
+A API oferece busca textual, filtros por ano, tipo de documento, modalidade, tipo de questão e tipo de registro, além de paginação e agregações. Não implementa filtros por área, curso ou competência, destaque de termos ou exportação de resultados. O Redis é utilizado para sessões de autenticação, com TTL de 1.800 segundos, sem cache de consultas.
 
-A segunda limitação está relacionada à avaliação de desempenho. O teste de latência foi sequencial e não avaliou múltiplos clientes simultâneos. Também não existem métricas temporais suficientes para calcular a vazão histórica da extração ou da indexação.
-
-O Redis já está integrado à API para gerenciamento de sessões de autenticação, com TTL de 1.800 segundos; entretanto, não há cache de consultas. A infraestrutura também pode evoluir com a habilitação de comunicação protegida por TLS no LDAP e com a utilização de mecanismos de criptografia no tráfego Kafka. Embora a lógica da DLQ tenha sido testada de forma automatizada e integrada, ainda são necessários testes adicionais de resiliência, incluindo indisponibilidade real do Elasticsearch, reinício do consumidor e reprocessamento após falhas.
+A infraestrutura de referência utiliza um broker Kafka e Elasticsearch em modo \texttt{single-node}, adequados ao protótipo, mas sem alta disponibilidade ou redundância entre nós. No ambiente integrado, Kafka utiliza \texttt{SASL\_PLAINTEXT}, que autentica os clientes sem cifrar o tráfego, e LDAP está configurado com \texttt{LDAP\_TLS=false}. Essas configurações precisam ser fortalecidas antes de uma implantação de produção. Ainda são necessários testes adicionais de resiliência, incluindo indisponibilidade real do Elasticsearch, reinício do consumidor e reprocessamento após falhas.
 
 Como trabalhos futuros, destacam-se:
-
 \begin{itemize}
-    \item implementar validação semântica e revisão amostral dos documentos extraídos;
-    \item instrumentar o pipeline para registrar duração, vazão e métricas por etapa;
-    \item executar testes de carga concorrente na API;
-    \item implementar cache de consultas no Redis, com políticas explícitas de expiração e invalidação;
-    \item ampliar os testes de resiliência do consumidor, incluindo reinício do serviço e indisponibilidade real do Elasticsearch;
-    \item ampliar o monitoramento dos serviços e dos consumidores Kafka;
-    \item revisar e fortalecer as configurações de segurança para ambientes de produção;
-    \item melhorar a classificação de questões e a identificação de conteúdos não classificados;
-    \item ampliar os recursos analíticos e os filtros disponíveis na interface web.
+    \item ampliar a coleta e validar semanticamente uma amostra com pelo menos 50 questões;
+    \item enriquecer os metadados e melhorar a classificação dos registros;
+    \item avaliar OCR para documentos digitalizados e tratamento de elementos visuais;
+    \item instrumentar duração e vazão da ingestão e executar testes concorrentes da API;
+    \item implementar cache de consultas, com políticas de expiração e invalidação, caso necessário;
+    \item ampliar os testes de resiliência e o monitoramento dos serviços;
+    \item adotar TLS nos transportes LDAP e Kafka e topologia redundante em produção;
+    \item ampliar os recursos analíticos e os filtros disponíveis na interface.
 \end{itemize}
 
 \section{Uso de IA Generativa}

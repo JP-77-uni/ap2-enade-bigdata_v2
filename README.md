@@ -382,23 +382,32 @@ ambiente e mantenha arquivos sensíveis fora do controle de versão.
 
 ## 11. Testes e validação
 
-Os testes automatizados são executados com:
+Para preparar o ambiente local de testes, execute na raiz do repositório:
 
 ```bash
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-api.txt
-python -m unittest discover -s tests -v
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-streaming.txt pytest
+```
+
+Gere uma chave temporária para os testes e execute:
+
+```bash
+export SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+python -m pytest -vv
 ```
 
 ### Resultado validado
 
-**11 testes aprovados.**
+**21 testes automatizados aprovados**, além de 10 subtestes.
 
 | Suíte | Testes | Resultado |
 |---|---:|---|
-| API | 6 | Aprovados |
-| Pipeline ENADE | 5 | Aprovados |
-| Total | 11 | Aprovados |
+| API | 9 | Aprovados |
+| Pipeline ENADE | 7 | Aprovados |
+| Consumidor Kafka | 5 | Aprovados |
+| Total | 21 | Aprovados |
 
 Também foram executados testes de integração e segurança envolvendo LDAP, Kerberos, Kafka, Elasticsearch, SPNEGO e permissões de leitura e escrita.
 
@@ -498,21 +507,21 @@ desempenho sob carga concorrente.
 
 ## 13. Limitações conhecidas
 
-A coleta ainda é parcial.
+A coleta documentada é parcial e não representa a cobertura completa do acervo do ENADE. Na execução validada, foram processados 127 documentos, com 3.071 páginas e 3.884 registros estruturados (3.557 questões e 327 registros de página).
 
-Na execução documentada:
+A extração utiliza texto digital dos PDFs por meio do PyMuPDF. Não há OCR para páginas digitalizadas nem processamento específico de fórmulas, diagramas ou outros elementos visuais. A identificação e a classificação das questões são baseadas em padrões textuais; por isso, podem ocorrer registros não classificados ou segmentações que exigem validação.
 
-- 127 documentos foram identificados e processados.
-- 127 documentos foram extraídos com sucesso.
-- Nenhuma falha de extração foi registrada.
-- Foram extraídas 3.071 páginas.
-- Foram gerados 3.884 registros estruturados.
+Os metadados de área e curso não são preenchidos pelo extrator. Os campos de competências e objetos de conhecimento permanecem vazios. A API também não oferece filtros por área, curso ou competência, nem recursos de destaque de termos ou exportação de resultados.
 
-Consequentemente, os resultados não devem ser interpretados como cobertura completa do acervo do ENADE.
+A amostra de validação manual documentada contém 50 registros, dos quais 45 são questões e 5 são registros de página. Portanto, ela não atende ao requisito de uma amostra com pelo menos 50 questões. A análise foi exploratória e não constitui validação semântica representativa de todo o conjunto.
 
-O Elasticsearch apresentou estado `yellow` na configuração de nó único, relacionado à réplica não alocada. O shard primário permaneceu ativo e os dados estavam disponíveis.
+O teste de desempenho da API foi sequencial. Não foram medidos throughput de ingestão em documentos por segundo, desempenho sob carga concorrente ou taxa de acerto de cache de consultas. O Redis é utilizado para armazenamento de sessões, não como cache de consultas; por isso, a métrica de hit rate não se aplica à implementação atual.
 
-A configuração de segurança de Kafka e LDAP também requer evolução antes de um ambiente de produção, especialmente quanto à criptografia do transporte.
+Na execução validada, o Elasticsearch apresentou estado `yellow` devido à réplica não alocada na configuração de nó único. O shard primário permaneceu ativo e os dados estavam disponíveis.
+
+A infraestrutura de referência utiliza um único broker Kafka e Elasticsearch em modo `single-node`. Essa configuração simplifica a execução do protótipo, mas não oferece alta disponibilidade nem redundância entre nós. O Kafka integrado utiliza `SASL_PLAINTEXT`, que autentica os clientes, mas não cifra o tráfego. A configuração LDAP está com `LDAP_TLS=false`, sem criptografia TLS no transporte LDAP.
+
+Essas limitações devem ser consideradas na interpretação dos resultados. Como evolução, são necessários ampliar a coleta, validar semanticamente uma amostra com pelo menos 50 questões, enriquecer os metadados, implementar OCR quando aplicável, avaliar ingestão e busca sob carga concorrente, instrumentar métricas operacionais e adotar TLS e topologia redundante em uma implantação de produção.
 
 ## 14. Artefatos e versionamento
 
@@ -572,7 +581,7 @@ Na última validação documentada:
 - Analytics respondendo com HTTP 200.
 - Frontend respondendo com HTTP 200.
 - Build de produção do frontend concluído.
-- 11 testes automatizados aprovados.
+- 21 testes automatizados aprovados, além de 10 subtestes.
 
 ## 17. Considerações finais
 
