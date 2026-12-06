@@ -115,11 +115,23 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+      ldap:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       KERBEROS_REALM: ${KERBEROS_REALM}
       ELASTICSEARCH_URL: https://elasticsearch:9200
       ELASTICSEARCH_CA: /etc/ssl/certs/enade-http-ca.crt
       ELASTICSEARCH_INDEX: enade-questions
+      LDAP_URL: ldap://ldap:389
+      LDAP_BASE_DN: dc=enade,dc=local
+      LDAP_ADMIN_DN: cn=admin,dc=enade,dc=local
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD:?LDAP_ADMIN_PASSWORD obrigatorio}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET obrigatorio}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-1800}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     ports:
       - "8000:8000"
     volumes:

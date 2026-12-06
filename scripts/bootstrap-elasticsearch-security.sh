@@ -29,7 +29,7 @@ curl -fsS --cacert "$CA" \
     -u "elastic:${ELASTICSEARCH_PASSWORD}" \
     -X PUT "$ES_URL/_security/role/enade_aluno" \
     -H 'Content-Type: application/json' \
-    -d '{"cluster":[],"indices":[{"names":["enade-*"],"privileges":["read","view_index_metadata"],"allow_restricted_indices":false}]}'
+    -d '{"cluster":[],"indices":[{"names":["enade-*"],"privileges":["read","view_index_metadata"],"query":"{\"term\":{\"source_role\":\"exam\"}}","allow_restricted_indices":false}]}'
 
 echo
 echo "Configurando role enade_professor..."
