@@ -25,3 +25,21 @@ data/processed/
 # Frontend
 frontend/node_modules/
 frontend/dist/
+
+# Artefatos de compilação LaTeX
+*.aux
+*.fdb_latexmk
+*.fls
+*.out
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.bbl
+*.blg
+
+# Backups locais
+*.backup-*
+
+# Backups dos dados processados
+data/backups/

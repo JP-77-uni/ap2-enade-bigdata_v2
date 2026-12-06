@@ -1,0 +1,418 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\renewcommand{\refname}{Referências}
+
+\sloppy
+
+\title{ENADE Big Data: Uma Infraestrutura Distribuída para Coleta, Processamento e Consulta de Dados Educacionais}
+
+\author{João Pedro de Melo Bezerra}
+
+\address{
+Centro Universitário Católica de Quixadá -- UniCatólica\\
+Curso de Sistemas de Informação\\
+Disciplina: Big Data\\
+Professor: Me. Décio Aguiar\\
+Matrícula: 2024010393\\
+Quixadá -- CE -- Brasil
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{resumo}
+Este trabalho apresenta o desenvolvimento de uma infraestrutura distribuída para coleta, processamento, armazenamento e consulta de documentos relacionados ao Exame Nacional de Desempenho dos Estudantes (ENADE), com foco em conteúdos da área de Computação. A solução utiliza tecnologias de Big Data e serviços conteinerizados, incluindo Apache Kafka, Elasticsearch, Redis, FastAPI e React. A API utiliza sessões armazenadas no Redis. O processo de coleta identificou e extraiu 127 documentos, produzindo 3.884 registros estruturados, dos quais 3.557 foram classificados como questões e 327 como registros de página. Os dados foram encaminhados por mensageria e disponibilizados por uma API e uma interface web. Também foram implementados mecanismos de autenticação e controle de acesso com LDAP, Kerberos e TLS no Elasticsearch, incluindo restrição documental para o perfil de aluno. Os testes demonstraram funcionamento dos principais componentes, além de latência média de 20,38 ms em uma avaliação sequencial de 100 requisições à API. Os resultados indicam a viabilidade da arquitetura para organizar e consultar um conjunto de documentos educacionais, embora existam limitações relacionadas à avaliação de desempenho sob carga concorrente e à integração de determinados serviços.
+\end{resumo}
+
+\begin{abstract}
+This paper presents the development of a distributed infrastructure for collecting, processing, storing, and querying documents related to Brazil's National Student Performance Examination (ENADE), focusing on Computer Science content. The solution employs Big Data technologies and containerized services, including Apache Kafka, Elasticsearch, Redis, FastAPI, and React. The API uses Redis-backed sessions. The collection process identified and extracted 127 documents, producing 3,884 structured records, including 3,557 records classified as questions and 327 page records. Data were transmitted through a messaging system and made available through an API and a web interface. Authentication and access control mechanisms were also implemented using LDAP, Kerberos, and TLS-protected communication with Elasticsearch. Tests demonstrated that the main components were operational, with an average latency of 20.38 ms in a sequential evaluation of 100 API requests. The results indicate that the architecture is suitable for organizing and querying educational documents, although performance under concurrent load and the integration of some services remain limitations.
+\end{abstract}
+
+\textbf{Palavras-chave:} Big Data; ENADE; Apache Kafka; Elasticsearch; Processamento Distribuído.
+
+\textbf{Keywords:} Big Data; ENADE; Apache Kafka; Elasticsearch; Distributed Processing.
+
+\section{Introdução}
+
+O crescimento da quantidade de documentos educacionais disponíveis em ambientes digitais cria oportunidades para a aplicação de técnicas de Big Data na organização, no processamento e na recuperação de informações. Provas, gabaritos e outros materiais relacionados a avaliações nacionais podem ser utilizados em atividades de estudo, acompanhamento acadêmico e análise de conteúdos.
+
+O Exame Nacional de Desempenho dos Estudantes (ENADE), realizado pelo Instituto Nacional de Estudos e Pesquisas Educacionais Anísio Teixeira (INEP), disponibiliza documentos que podem ser utilizados como fonte para a construção de uma base de consulta estruturada.
+
+Entretanto, esses materiais são disponibilizados em formatos documentais, especialmente PDF, o que dificulta a realização de consultas consolidadas e análises automatizadas. Para superar essa dificuldade, é necessário desenvolver um fluxo capaz de localizar documentos, extrair seus conteúdos, estruturar os registros e disponibilizá-los para consulta.
+
+O objetivo deste trabalho é desenvolver uma infraestrutura distribuída para coleta, processamento, armazenamento e consulta de documentos do ENADE relacionados à área de Computação. A solução integra serviços independentes, utilizando mensageria para desacoplar etapas do processamento e um mecanismo de busca para disponibilizar os dados.
+
+Como objetivos específicos, destacam-se:
+
+\begin{itemize}
+    \item coletar documentos disponibilizados nas fontes oficiais do INEP;
+    \item extrair informações textuais dos arquivos PDF;
+    \item organizar os registros em uma estrutura padronizada;
+    \item utilizar Apache Kafka para o fluxo de mensageria;
+    \item armazenar e consultar os dados no Elasticsearch;
+    \item disponibilizar endpoints de consulta e indicadores por meio de uma API;
+    \item desenvolver uma interface web para interação com os dados;
+    \item implementar autenticação e controle de acesso na infraestrutura.
+\end{itemize}
+
+\section{Arquitetura da Solução}
+
+A infraestrutura foi organizada em serviços conteinerizados, permitindo separar responsabilidades e facilitar a execução dos componentes.
+
+A arquitetura utiliza Docker Compose para orquestrar os serviços. Os principais componentes são:
+
+\begin{itemize}
+    \item \textbf{Coletor e extrator:} localiza documentos oficiais, realiza downloads e extrai informações dos PDFs;
+    \item \textbf{Apache Kafka:} recebe e distribui os registros por meio de um tópico;
+    \item \textbf{Elasticsearch:} armazena os registros e oferece recursos de pesquisa;
+    \item \textbf{FastAPI:} disponibiliza endpoints para consulta e indicadores;
+    \item \textbf{React e Vite:} compõem a interface web;
+    \item \textbf{Redis:} armazena as sessões da API, com expiração configurada; o cache de consultas ainda não foi implementado;
+    \item \textbf{LDAP e Kerberos:} fornecem serviços de identidade, autenticação e controle de acesso.
+\end{itemize}
+
+A organização lógica do processamento pode ser representada pelo seguinte fluxo:
+
+\begin{center}
+\begin{tabular}{c}
+Fontes oficiais do INEP\\
+$\downarrow$\\
+Coleta e download de documentos PDF\\
+$\downarrow$\\
+Extração e estruturação dos registros\\
+$\downarrow$\\
+Apache Kafka\\
+$\downarrow$\\
+Consumidor e indexação\\
+$\downarrow$\\
+Elasticsearch\\
+$\downarrow$\\
+API FastAPI\\
+$\downarrow$\\
+Interface web React
+\end{tabular}
+\end{center}
+
+A separação entre coleta, mensageria, armazenamento e consulta permite que cada etapa seja desenvolvida e executada de maneira independente.
+
+\section{Coleta e Engenharia de Dados}
+
+\subsection{Origem dos dados}
+
+A fonte de dados utilizada foi o portal oficial do INEP, responsável pela disponibilização de documentos relacionados ao ENADE.
+
+O processo de coleta contemplou documentos das modalidades Regular e Licenciaturas, considerando materiais associados à área de Computação. Foram identificados documentos de diferentes anos e tipos, incluindo provas e gabaritos.
+
+O pipeline foi implementado em Python e organizado em operações de coleta, extração e execução conjunta. Os arquivos PDF são armazenados localmente, e seus metadados são registrados em um manifesto.
+
+\subsection{Extração e estruturação}
+
+A extração textual foi realizada com a biblioteca PyMuPDF. O conteúdo extraído foi organizado em registros JSONL, permitindo que cada registro fosse processado individualmente nas etapas posteriores.
+
+O manifesto registra informações dos documentos, enquanto os arquivos processados armazenam os registros extraídos. Também foram gerados arquivos de métricas e uma amostra reproduzível para inspeção.
+
+A identificação dos documentos utiliza hash SHA-256, permitindo verificar a integridade dos arquivos e apoiar o controle de duplicidade.
+
+\subsection{Resultados da extração}
+
+A execução do pipeline produziu os seguintes resultados:
+
+\begin{table}[H]
+\centering
+\caption{Métricas gerais da extração}
+\label{tab:extracao}
+\begin{tabular}{lr}
+\toprule
+\textbf{Indicador} & \textbf{Resultado}\\
+\midrule
+Documentos identificados e extraídos & 127\\
+Documentos extraídos com falha & 0\\
+Páginas extraídas & 3.071\\
+Registros produzidos & 3.884\\
+Registros do tipo questão & 3.557\\
+Registros do tipo página & 327\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+O manifesto apresentou 127 documentos, sendo 85 registrados com status de download e 42 identificados como já baixados. Esses estados representam situações do processo de coleta e não devem ser interpretados como falhas.
+
+A distribuição dos registros demonstra que a maior parte do conteúdo foi classificada como questão, embora também existam registros referentes a páginas.
+
+\subsection{Inspeção da amostra}
+
+Foi gerada uma amostra de 50 registros, utilizando uma semente fixa para permitir a reprodução da seleção. A amostra contém 45 registros classificados como questões e cinco registros classificados como páginas.
+
+A distribuição da amostra contempla 25 registros da modalidade Regular e 25 da modalidade Licenciaturas. Quanto ao tipo de documento, foram observados 49 registros associados a gabaritos e um associado a prova.
+
+Nenhum dos 50 registros apresentou texto vazio. Três registros possuíam menos de 100 caracteres, enquanto o comprimento médio do texto foi de aproximadamente 1.795 caracteres.
+
+Essa inspeção permite verificar aspectos básicos da extração, como presença de conteúdo textual e organização dos registros. Entretanto, a amostra possui finalidade exploratória e não constitui uma avaliação estatística de representatividade ou uma validação semântica completa do conteúdo.
+
+\section{Mensageria e Armazenamento}
+
+\subsection{Apache Kafka}
+
+O Apache Kafka foi utilizado como mecanismo de mensageria entre o processamento dos registros e sua indexação no mecanismo de busca.
+
+Os registros são publicados no tópico \texttt{enade.questions}, organizado em três partições. O consumidor utiliza o grupo \texttt{enade-elasticsearch-indexer} para processar as mensagens.
+
+A comunicação com o Kafka foi configurada com SASL/GSSAPI, utilizando autenticação Kerberos. O consumidor realiza a indexação no Elasticsearch e confirma o processamento da mensagem após a operação de indexação.
+
+Essa estratégia evita confirmar uma mensagem antes de concluir a operação de armazenamento, reduzindo o risco de perda de registros em caso de falha durante o processamento.
+
+\subsection{Elasticsearch}
+
+O Elasticsearch foi utilizado como mecanismo de armazenamento e pesquisa dos registros estruturados.
+
+Os documentos foram indexados no índice \texttt{enade-questions}. A identificação determinística dos documentos utiliza hash SHA-256, contribuindo para a consistência da indexação.
+
+Na verificação realizada, o índice apresentou 3.884 documentos e aproximadamente 15,5 MB de armazenamento. O cluster apresentou estado \textit{yellow}, relacionado à existência de réplicas não alocadas na configuração de nó único. Os fragmentos primários permaneceram ativos e os dados estavam disponíveis para consulta.
+
+\subsection{Verificação do consumidor}
+
+A consulta ao grupo de consumidores apresentou atraso (\textit{lag}) igual a zero nas três partições observadas.
+
+\begin{table}[H]
+\centering
+\caption{Estado observado das partições Kafka}
+\label{tab:kafka}
+\begin{tabular}{rrrr}
+\toprule
+\textbf{Partição} & \textbf{Offset atual} & \textbf{Offset final} & \textbf{Lag}\\
+\midrule
+0 & 2860 & 2860 & 0\\
+1 & 1874 & 1874 & 0\\
+2 & 3034 & 3034 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os offsets apresentados representam posições registradas no log de cada partição. A soma dessas posições não deve ser interpretada como quantidade de documentos indexados ou como total de mensagens processadas. O resultado de lag zero representa somente o estado observado no momento da consulta, não sendo uma medição de vazão ou desempenho contínuo.
+
+\section{API e Interface Web}
+
+\subsection{API com FastAPI}
+
+A API foi desenvolvida utilizando FastAPI e disponibiliza endpoints para consulta dos registros e obtenção de indicadores.
+
+Entre as rotas verificadas estão:
+
+\begin{itemize}
+    \item \texttt{GET /health}: verifica a disponibilidade da API;
+    \item \texttt{GET /api/v1/questions}: consulta os registros com filtros e paginação;
+    \item \texttt{GET /api/v1/analytics}: disponibiliza indicadores agregados.
+\end{itemize}
+
+A consulta de questões permite utilizar filtros por texto, ano, tipo de documento, modalidade, tipo de questão e tipo de registro. Também são disponibilizados parâmetros de paginação.
+
+Na avaliação da API, a consulta retornou 3.884 registros no total. Para a configuração de cinco registros por página, foram identificadas 777 páginas.
+
+Os indicadores agregados apresentaram 3.884 registros, sendo 3.557 questões e 327 registros de página.
+
+\subsection{Interface web}
+
+A interface foi desenvolvida utilizando React e Vite. Seu objetivo é permitir que os usuários consultem os registros por meio de uma aplicação web, sem necessidade de interagir diretamente com o Elasticsearch.
+
+O frontend consome os endpoints da API e oferece recursos de pesquisa, filtros e visualização dos resultados.
+
+A construção de produção do frontend foi executada com sucesso, e a aplicação apresentou resposta HTTP 200 na verificação realizada.
+
+\section{Segurança e Controle de Acesso}
+
+A segurança foi implementada por meio da integração de serviços LDAP, Kerberos, Kafka e Elasticsearch.
+
+O LDAP é utilizado como diretório de identidades. O Kerberos fornece autenticação baseada em tickets, com principais e keytabs para os serviços que necessitam autenticar-se na infraestrutura.
+
+O Kafka foi configurado com SASL/GSSAPI, utilizando Kerberos para autenticação dos clientes. O protocolo observado na configuração foi \texttt{SASL\_PLAINTEXT}; portanto, essa configuração oferece autenticação, mas não deve ser descrita como criptografia do tráfego Kafka.
+
+O Elasticsearch utiliza HTTPS com TLS, além de autenticação para acesso aos dados. A API utiliza um principal específico de leitura para consultar o mecanismo de busca.
+
+Foram definidos perfis de acesso distintos para alunos e professores. A role do aluno utiliza segurança em nível de documento (Document-Level Security -- DLS), restringindo as consultas a registros com \texttt{source\_role=exam}. A role do professor mantém leitura dos quatro tipos de registros e permissão de escrita. Os testes diretos no Elasticsearch confirmaram 3.262 documentos \texttt{exam} visíveis ao aluno e zero documentos dos tipos \texttt{answer\_key}, \texttt{answer\_standard} e \texttt{unknown}. Para o professor, foram observados 3.262, 326, 123 e 173 documentos, respectivamente.
+
+A configuração LDAP observada utiliza \texttt{LDAP\_TLS=false}. Assim, não se afirma que a comunicação LDAP esteja protegida por TLS.
+
+Os testes automatizados de segurança foram executados por meio do script \texttt{scripts/test-security.sh}, que retornou a mensagem de aprovação de todos os testes previstos.
+
+Apesar dos resultados, a infraestrutura deve passar por revisão de credenciais e rotação de segredos antes de qualquer utilização em ambiente de produção.
+
+
+\paragraph{Teste de autorização por perfil.}
+Foram realizados testes de integração com duas contas provisionadas
+no LDAP. A conta \texttt{aluno} foi autenticada com sucesso, recebendo
+HTTP 200 e o perfil \texttt{aluno}. Ao tentar acessar a rota
+\texttt{/api/v1/analytics}, protegida pela dependência
+\texttt{require\_professor}, recebeu HTTP 403, com a mensagem
+``Acesso permitido somente a professores.'' A conta
+\texttt{professor} também foi autenticada com sucesso, recebendo
+HTTP 200 e o perfil correspondente. Seu acesso à mesma rota foi
+autorizado, com resposta HTTP 200 e retorno dos indicadores
+analíticos do acervo: 3.884 registros, 3.557 questões e 327 páginas.
+Os resultados demonstram o funcionamento do controle de acesso
+por perfil nesse endpoint, incluindo a restrição de acesso de
+alunos a funcionalidades exclusivas de professores, conforme
+os requisitos RF24 e RF25.
+
+\section{Cache e Gerenciamento de Sessão}
+
+O Redis foi configurado com autenticação, persistência AOF, política de remoção \texttt{allkeys-lru} e limite de memória de 256 MB. Na aplicação, o Redis é utilizado para armazenar sessões de autenticação, com identificador aleatório e TTL de 1.800 segundos. Os fluxos de login, consulta da sessão e logout utilizam esse armazenamento.
+
+É importante distinguir gerenciamento de sessão de cache de consultas: não foi implementada uma camada de cache de resultados da API. Por isso, não há hit rate de cache a reportar; essa métrica permanece não aplicável à implementação atual. Uma evolução futura poderá adicionar cache de consultas com políticas explícitas de expiração e invalidação.
+
+\section{Avaliação Experimental}
+
+\subsection{Verificação funcional}
+
+Os testes funcionais confirmaram a disponibilidade dos principais componentes da solução.
+
+A API respondeu com HTTP 200 na rota de saúde. A documentação OpenAPI também apresentou resposta HTTP 200. O frontend foi disponibilizado com sucesso, e o índice do Elasticsearch apresentou os registros esperados.
+
+A consulta de indicadores retornou 3.884 registros, enquanto a consulta paginada permitiu recuperar os dados em páginas.
+
+\subsection{Latência da API}
+
+Foi executado um teste sequencial com 100 requisições HTTP para o endpoint:
+
+\begin{center}
+\texttt{/api/v1/questions?page=1\&per\_page=20}
+\end{center}
+
+Cada requisição foi realizada individualmente, e o tempo de resposta foi registrado em milissegundos.
+
+\begin{table}[H]
+\centering
+\caption{Resultados do teste sequencial de latência}
+\label{tab:latencia}
+\begin{tabular}{lr}
+\toprule
+\textbf{Métrica} & \textbf{Tempo (ms)}\\
+\midrule
+Quantidade de requisições & 100\\
+Mínimo & 8,90\\
+Média & 20,38\\
+Mediana (p50) & 17,86\\
+Percentil 95 (p95) & 34,26\\
+Percentil 99 (p99) & 41,92\\
+Máximo & 131,60\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os resultados indicam que, nesse teste sequencial e nas condições de execução observadas, a maior parte das requisições apresentou tempos de resposta inferiores a 50 ms. Houve, entretanto, uma requisição com tempo máximo de 131,60 ms.
+
+Também foi realizada uma verificação independente da rota \texttt{/health}, que apresentou resposta HTTP 200 e tempo observado de aproximadamente 77,44 ms.
+
+Esses valores representam medições pontuais do ambiente de desenvolvimento. O teste não foi concorrente e não permite estabelecer capacidade máxima de requisições por segundo, comportamento sob carga elevada ou desempenho em ambiente de produção.
+
+\subsection{Limitações da avaliação}
+
+As métricas de extração disponíveis registram a quantidade de documentos, páginas e registros processados, mas não armazenam horários de início e término nem duração total da operação. Por esse motivo, não é possível calcular retrospectivamente uma taxa confiável de registros por segundo.
+
+Da mesma forma, a observação de lag zero no Kafka representa apenas o estado do grupo de consumidores no momento da consulta. Ela não permite concluir qual foi a vazão do processamento.
+
+Uma avaliação mais abrangente deverá incluir instrumentação temporal no pipeline, testes concorrentes da API, monitoramento contínuo do consumidor e medições de utilização de CPU, memória e armazenamento.
+
+\section{Limitações e Trabalhos Futuros}
+
+Apesar dos resultados alcançados, algumas limitações foram identificadas.
+
+A primeira está relacionada à validação semântica dos textos extraídos. A extração textual foi concluída sem falhas registradas, mas isso não garante que todos os enunciados, alternativas, tabelas e elementos visuais tenham sido interpretados corretamente.
+
+A segunda limitação está relacionada à avaliação de desempenho. O teste de latência foi sequencial e não avaliou múltiplos clientes simultâneos. Também não existem métricas temporais suficientes para calcular a vazão histórica da extração ou da indexação.
+
+Além disso, embora o Redis esteja integrado à aplicação para o gerenciamento de sessões de autenticação, a camada de cache de consultas ainda não foi implementada. A infraestrutura também pode evoluir com a habilitação de comunicação protegida por TLS no LDAP e com a utilização de mecanismos de criptografia no tráfego Kafka.
+
+Como trabalhos futuros, destacam-se:
+
+\begin{itemize}
+    \item implementar validação semântica e revisão amostral dos documentos extraídos;
+    \item instrumentar o pipeline para registrar duração, vazão e métricas por etapa;
+    \item executar testes de carga concorrente na API;
+    \item implementar cache de consultas com Redis, incluindo políticas de expiração e invalidação;
+    \item ampliar o monitoramento dos serviços e dos consumidores Kafka;
+    \item revisar e fortalecer as configurações de segurança para ambientes de produção;
+    \item melhorar a classificação de questões e a identificação de conteúdos não classificados;
+    \item ampliar os recursos analíticos e os filtros disponíveis na interface web.
+\end{itemize}
+
+\section{Uso de IA Generativa}
+
+Durante o desenvolvimento e a documentação do projeto, foi utilizado o ChatGPT (modelo GPT-6) como ferramenta de apoio para análise de código, diagnóstico de erros, elaboração de comandos de verificação e revisão textual. O uso ocorreu na modalidade disponibilizada pela plataforma ao usuário, sem contratação de API ou custo de chamadas por token pelo autor; esse registro não representa o custo operacional da plataforma.
+
+O autor executou os comandos, interpretou as saídas e decidiu sobre as alterações. Não foi mantido um registro sistemático de todas as sugestões, erros ou tentativas da ferramenta; portanto, não é possível apresentar uma taxa percentual de erro confiável. As respostas foram tratadas como sugestões, não como evidência. A validação ocorreu por inspeção do código, execução dos testes automatizados, verificações no Docker Compose, consultas autenticadas ao Elasticsearch e conferência dos resultados observados. As configurações de segurança foram verificadas por testes com os principais Kerberos de aluno e professor.
+
+\section{Conclusão}
+
+Este trabalho apresentou o desenvolvimento de uma infraestrutura distribuída para coleta, processamento, armazenamento e consulta de documentos relacionados ao ENADE, com foco em conteúdos da área de Computação.
+
+A solução integrou tecnologias de Big Data e serviços conteinerizados, incluindo Apache Kafka, Elasticsearch, FastAPI e React. O pipeline de coleta e extração processou 127 documentos, gerando 3.884 registros estruturados. Os dados foram disponibilizados por meio de uma API e de uma interface web.
+
+Também foram implementados mecanismos de autenticação e controle de acesso com LDAP e Kerberos, além de comunicação protegida por TLS no Elasticsearch. Os testes funcionais e de segurança demonstraram o funcionamento dos componentes avaliados.
+
+A avaliação sequencial da API apresentou latência média de 20,38 ms em 100 requisições. Embora esse resultado seja positivo para o cenário testado, ele não representa uma avaliação de carga concorrente ou uma garantia de desempenho em produção. O hit rate de cache não foi medido, pois a aplicação utiliza Redis para sessões, mas não implementa cache de consultas.
+
+Conclui-se que os objetivos centrais de construção da infraestrutura foram alcançados. A solução estabelece uma base para exploração de dados educacionais e pode ser ampliada com melhorias na validação dos documentos, monitoramento, desempenho e integração dos serviços ainda não utilizados diretamente pela aplicação.
+
+\section{Divisão das Atividades}
+
+O projeto foi desenvolvido individualmente por João Pedro de Melo Bezerra. As atividades de levantamento dos requisitos, implementação da infraestrutura, configuração dos serviços, desenvolvimento do pipeline de dados, integração dos componentes, execução dos testes e elaboração da documentação foram realizadas pelo autor.
+
+\clearpage
+
+\begin{thebibliography}{99}
+
+\bibitem{inep}
+INEP -- Instituto Nacional de Estudos e Pesquisas Educacionais \mbox{Anísio Teixeira}.
+\textit{Exame Nacional de Desempenho dos Estudantes (ENADE)}.
+Disponível em:
+\url{https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enade}.
+Acesso em: 6 dez. 2026.
+
+\bibitem{kafka}
+APACHE SOFTWARE FOUNDATION.
+\textit{Apache Kafka Documentation}.
+Disponível em: \url{https://kafka.apache.org/documentation/}.
+Acesso em: 6 dez. 2026.
+
+\bibitem{elastic}
+ELASTIC.
+\textit{Elasticsearch Reference}.
+Disponível em: \url{https://www.elastic.co/guide/index.html}.
+Acesso em: 6 dez. 2026.
+
+\bibitem{fastapi}
+FASTAPI.
+\textit{FastAPI Documentation}.
+Disponível em: \url{https://fastapi.tiangolo.com/}.
+Acesso em: 6 dez. 2026.
+
+\bibitem{redis}
+REDIS.
+\textit{Redis Documentation}.
+Disponível em: \url{https://redis.io/docs/latest/}.
+Acesso em: 6 dez. 2026.
+
+\bibitem{react}
+META.
+\textit{React Documentation}.
+Disponível em: \url{https://react.dev/}.
+Acesso em: 6 dez. 2026.
+
+\end{thebibliography}
+
+\end{document}
