@@ -2,3 +2,82 @@ services:
   redis:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  ldap:
+    image: osixia/openldap:1.5.0
+    hostname: ldap
+    restart: unless-stopped
+    environment:
+      LDAP_ORGANISATION: ${LDAP_ORGANISATION}
+      LDAP_DOMAIN: ${LDAP_DOMAIN}
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD}
+      LDAP_CONFIG_PASSWORD: ${LDAP_CONFIG_PASSWORD}
+      LDAP_TLS: "false"
+    ports:
+      - "20389:389"
+    volumes:
+      - ldap_data:/var/lib/ldap
+      - ldap_config:/etc/ldap/slapd.d
+    networks:
+      - enade-network
+    healthcheck:
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost:389 -b \"\" -s base namingContexts >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  kerberos:
+    build:
+      context: ./infrastructure/kerberos
+    hostname: kerberos
+    restart: unless-stopped
+    environment:
+      KERBEROS_REALM: ${KERBEROS_REALM}
+      KERBEROS_KDC_PASSWORD: ${KERBEROS_KDC_PASSWORD}
+    ports:
+      - "20088:88"
+      - "20749:749"
+    volumes:
+      - kerberos_data:/var/lib/krb5kdc
+      - security_data:/etc/security/keytabs
+      - ./secrets/elasticsearch/runtime-certs/http-ca.crt:/etc/ssl/certs/enade-http-ca.crt:ro
+    networks:
+      - enade-network
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /etc/security/keytabs/kafka.keytab && test -s /etc/security/keytabs/elasticsearch.keytab && test -s /etc/security/keytabs/api.keytab"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  kafka:
+    depends_on:
+      kerberos:
+        condition: service_healthy
+    volumes:
+      - security_data:/etc/security/keytabs:ro
+      - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./infrastructure/kerberos/kafka-client.properties:/etc/kafka/kafka-client.properties:ro
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_PORT:-29192}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:SASL_PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_SASL_ENABLED_MECHANISMS: GSSAPI
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: GSSAPI
+      KAFKA_LISTENER_NAME_INTERNAL_GSSAPI_SASL_JAAS_CONFIG: com.sun.security.auth.module.Krb5LoginModule required useKeyTab=true storeKey=true doNotPrompt=true keyTab="/etc/security/keytabs/kafka.keytab" principal="kafka/kafka@ENADE.LOCAL";
+      KAFKA_LISTENER_NAME_EXTERNAL_GSSAPI_SASL_JAAS_CONFIG: com.sun.security.auth.module.Krb5LoginModule required useKeyTab=true storeKey=true doNotPrompt=true keyTab="/etc/security/keytabs/kafka.keytab" principal="kafka/kafka@ENADE.LOCAL";
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --command-config /etc/kafka/kafka-client.properties --list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 30s
+      retries: 15
+      start_period: 45s
+
+volumes:
+  ldap_data:
+  ldap_config:
+  kerberos_data:
+  security_data:

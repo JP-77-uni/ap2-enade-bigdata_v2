@@ -48,8 +48,8 @@ services:
       node.name: ${ELASTICSEARCH_NODE_NAME:-enade-elasticsearch}
       cluster.name: enade-cluster
       discovery.type: single-node
-      xpack.security.enabled: "false"
-      ES_JAVA_OPTS: ${ELASTICSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}
+      ELASTIC_PASSWORD: ${ELASTICSEARCH_PASSWORD:?ELASTICSEARCH_PASSWORD obrigatoria}
+      ES_JAVA_OPTS: "${ELASTICSEARCH_JAVA_OPTS:--Xms512m -Xmx512m} -Djava.security.krb5.conf=/etc/krb5.conf"
       bootstrap.memory_lock: "true"
     ulimits:
       memlock:
@@ -57,16 +57,20 @@ services:
         hard: -1
     volumes:
       - elasticsearch_data:/usr/share/elasticsearch/data
+      - ./infrastructure/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+      - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./secrets/elasticsearch/runtime-certs:/usr/share/elasticsearch/config/certs:ro
+      - ./secrets/elasticsearch/runtime-keytabs:/usr/share/elasticsearch/config/keytabs:ro
     networks:
       - enade-network
     healthcheck:
       test:
         - CMD-SHELL
-        - curl -fsS http://localhost:9200/_cluster/health >/dev/null
+        - 'curl --silent --fail --cacert /usr/share/elasticsearch/config/certs/http-ca.crt -u "elastic:$${ELASTIC_PASSWORD}" https://localhost:9200/_cluster/health >/dev/null'
       interval: 15s
       timeout: 10s
-      retries: 15
-      start_period: 60s
+      retries: 30
+      start_period: 120s
 
   redis:
     image: redis:7.4-alpine

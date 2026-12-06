@@ -1,0 +1,25 @@
+cluster.name: "enade-cluster"
+network.host: 0.0.0.0
+discovery.type: single-node
+
+xpack.security.enabled: true
+xpack.security.enrollment.enabled: false
+xpack.security.authc.token.enabled: true
+
+xpack.security.http.ssl:
+  enabled: true
+  certificate: certs/http.crt
+  key: certs/http.key
+
+xpack.security.transport.ssl:
+  enabled: true
+  verification_mode: certificate
+  certificate: certs/transport.crt
+  key: certs/transport.key
+  certificate_authorities:
+    - certs/transport-ca.crt
+
+xpack.security.authc.realms.kerberos.kerb1:
+  order: 2
+  keytab.path: keytabs/elasticsearch.keytab
+  remove_realm_name: true
