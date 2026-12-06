@@ -173,9 +173,11 @@ def collect():
     session = requests.Session()
     session.headers.update(HEADERS)
 
-    system_ca = Path("/etc/ssl/certs/ca-certificates.crt")
-    if system_ca.exists():
-        session.verify = str(system_ca)
+    custom_ca = ROOT / "secrets" / "inep-certs" / "ca-bundle.pem"
+    if custom_ca.exists():
+        session.verify = str(custom_ca)
+    else:
+        session.verify = True
 
     documents = discover_pdfs(session)
     manifest_path = OUT_DIR / "manifest.json"

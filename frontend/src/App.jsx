@@ -8,7 +8,7 @@ const initialFilters = {
   document_type: "",
   modality: "",
   question_type: "",
-  record_type: ""
+  record_type: "question"
 };
 
 function BarChart({ title, items }) {
