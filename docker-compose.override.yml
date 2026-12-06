@@ -76,6 +76,33 @@ services:
       retries: 15
       start_period: 45s
 
+  streaming:
+    build:
+      context: .
+      dockerfile: infrastructure/streaming/Dockerfile
+    hostname: streaming
+    restart: unless-stopped
+    depends_on:
+      kerberos:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KERBEROS_REALM: ${KERBEROS_REALM}
+      KAFKA_TOPIC: enade.questions
+      KAFKA_GROUP_ID: enade-elasticsearch-indexer
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_CA: /etc/ssl/certs/enade-http-ca.crt
+    volumes:
+      - security_data:/etc/security/keytabs:ro
+      - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./secrets/elasticsearch/runtime-certs/http-ca.crt:/etc/ssl/certs/enade-http-ca.crt:ro
+      - ./data/processed:/app/data/processed:ro
+    networks:
+      - enade-network
+
 volumes:
   ldap_data:
   ldap_config:
