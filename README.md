@@ -59,3 +59,35 @@ O Nginx encaminha as requisições do frontend para a API. A API utiliza identid
 ### Desenvolvimento
 
 `cd frontend && npm ci && npm run dev`
+
+## Dashboard e Analytics — Fase 7
+
+Dashboard integrado à interface React para visualização dos indicadores do acervo ENADE.
+
+### Indicadores
+- Total de registros, questões e páginas.
+- Distribuição por ano.
+- Distribuição por modalidade.
+- Distribuição por tipo de documento.
+- Distribuição por tipo de questão.
+- Distribuição por tipo de registro.
+
+### API de Analytics
+
+`GET /api/v1/analytics`
+
+Filtros opcionais: `year`, `modality` e `document_type`.
+
+Exemplos:
+- `http://localhost:8000/api/v1/analytics`
+- `http://localhost:8000/api/v1/analytics?year=2014`
+
+As agregações são consultadas diretamente no Elasticsearch por meio da identidade técnica de leitura da API.
+
+### Validação
+Na execução integrada validada:
+- 568 registros indexados.
+- 465 questões.
+- 103 páginas.
+- Filtro do ano 2014: 178 registros.
+- Testes automatizados: 5 aprovados.
