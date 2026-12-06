@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import requests
 from confluent_kafka import Consumer, Producer
 from requests_gssapi import HTTPSPNEGOAuth, OPTIONAL
+import redis
 
 
 logging.basicConfig(
@@ -19,6 +20,32 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 RUNNING = True
+ELASTICSEARCH_INDEX = os.getenv("ELASTICSEARCH_INDEX", "enade-questions-v2")
+REDIS_URL = os.getenv("REDIS_URL", "redis://:redis_dev_password@redis:6379/0")
+redis_client = redis.Redis.from_url(REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
+
+
+def invalidate_query_cache():
+    try:
+        redis_client.incr("cache:questions:version")
+    except redis.RedisError as exc:
+        logger.warning("Não foi possível invalidar a geração do cache: %s", exc)
+
+
+def observed_consumer_lag(consumer):
+    """Return the sum of observed lag for the currently assigned partitions."""
+    assignments = consumer.assignment()
+    if not assignments:
+        return None
+    positions = consumer.position(assignments)
+    total_lag = 0
+    for position in positions:
+        low, high = consumer.get_watermark_offsets(
+            position, timeout=2.0, cached=False
+        )
+        current = position.offset if position.offset >= 0 else low
+        total_lag += max(0, high - current)
+    return total_lag
 
 
 class PermanentMessageError(Exception):
@@ -51,7 +78,7 @@ def index_record(session, record, index_url):
 
     payload = (
         json.dumps(
-            {"index": {"_index": "enade-questions", "_id": doc_id}},
+            {"index": {"_index": ELASTICSEARCH_INDEX, "_id": doc_id}},
             ensure_ascii=False,
         )
         + "\n"
@@ -186,6 +213,7 @@ def process_message(message, session, producer, consumer, index_url, dlq_topic):
             )
 
         index_record(session, record, index_url)
+        invalidate_query_cache()
 
         logger.info(
             "Registro indexado: partição=%s offset=%s",
@@ -266,6 +294,11 @@ def main():
         dlq_topic,
     )
 
+    processed_count = 0
+    started = time.monotonic()
+    window_started = started
+    window_count = 0
+
     try:
         while RUNNING:
             message = consumer.poll(1.0)
@@ -284,8 +317,30 @@ def main():
                 index_url,
                 dlq_topic,
             )
+            processed_count += 1
+            window_count += 1
+            if window_count >= 100:
+                elapsed = time.monotonic() - window_started
+                throughput = window_count / elapsed if elapsed > 0 else 0.0
+                try:
+                    lag = observed_consumer_lag(consumer)
+                except Exception as exc:
+                    lag = None
+                    logger.warning("Não foi possível observar lag Kafka: %s", exc)
+                logger.info(
+                    "Métrica consumidor: mensagens_janela=%s vazão_docs_s=%.3f total_processado=%s lag_observado=%s",
+                    window_count, throughput, processed_count, lag,
+                )
+                window_count = 0
+                window_started = time.monotonic()
 
     finally:
+        total_elapsed = time.monotonic() - started
+        logger.info(
+            "Resumo consumidor: total_processado=%s duração_s=%.3f vazão_docs_s=%.3f",
+            processed_count, total_elapsed,
+            processed_count / total_elapsed if total_elapsed > 0 else 0.0,
+        )
         consumer.close()
         producer.flush(30)
         session.close()

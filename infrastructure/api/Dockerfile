@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libkrb5-dev \
     krb5-user \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

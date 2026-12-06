@@ -1,6 +1,7 @@
 import argparse
 import json
 import logging
+import time
 from pathlib import Path
 
 from confluent_kafka import Producer
@@ -55,6 +56,7 @@ def main():
     })
 
     sent = 0
+    started = time.monotonic()
 
     with input_path.open("r", encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
@@ -86,7 +88,12 @@ def main():
             f"{remaining} mensagens não foram confirmadas pelo Kafka."
         )
 
-    logger.info("Publicação concluída: %s mensagens.", sent)
+    duration = time.monotonic() - started
+    throughput = sent / duration if duration > 0 else 0.0
+    logger.info(
+        "Publicação concluída: mensagens=%s duração_s=%.3f vazão_docs_s=%.3f",
+        sent, duration, throughput,
+    )
 
 
 if __name__ == "__main__":

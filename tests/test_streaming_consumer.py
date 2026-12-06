@@ -7,6 +7,7 @@ from src.streaming.consumer import (
     PermanentMessageError,
     document_id,
     process_message,
+    observed_consumer_lag,
 )
 
 
@@ -116,6 +117,15 @@ class StreamingConsumerTests(unittest.TestCase):
 
         self.producer.produce.assert_called_once()
         self.consumer.commit.assert_not_called()
+
+    def test_observed_consumer_lag_sums_partition_offsets(self):
+        consumer = Mock()
+        partition_a = Mock(offset=10)
+        partition_b = Mock(offset=20)
+        consumer.assignment.return_value = [partition_a, partition_b]
+        consumer.position.return_value = [partition_a, partition_b]
+        consumer.get_watermark_offsets.side_effect = [(0, 15), (0, 27)]
+        self.assertEqual(observed_consumer_lag(consumer), 12)
 
     def test_document_id_is_deterministic(self):
         record = {

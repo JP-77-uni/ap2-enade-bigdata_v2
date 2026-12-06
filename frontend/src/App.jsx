@@ -8,7 +8,10 @@ const initialFilters = {
   document_type: "",
   modality: "",
   question_type: "",
-  record_type: "question"
+  record_type: "question",
+  area: "",
+  course: "",
+  competency: ""
 };
 
 async function apiRequest(path, options = {}) {
@@ -59,6 +62,19 @@ function BarChart({ title, items = [] }) {
       ))}
     </article>
   );
+}
+
+function renderHighlighted(item) {
+  const fragments = item.highlights?.text;
+  if (!fragments?.length) return item.text || "Texto não disponível.";
+  const fragment = fragments[0];
+  const parts = fragment.split(/(<mark>|<\/mark>)/g);
+  let highlighted = false;
+  return parts.map((part, index) => {
+    if (part === "<mark>") { highlighted = true; return null; }
+    if (part === "</mark>") { highlighted = false; return null; }
+    return highlighted ? <mark key={index}>{part}</mark> : <span key={index}>{part}</span>;
+  });
 }
 
 function LoginScreen({ onLogin }) {
@@ -156,6 +172,10 @@ function App() {
   const [apiStatus, setApiStatus] = useState("checking");
   const [analytics, setAnalytics] = useState(null);
   const [analyticsError, setAnalyticsError] = useState("");
+  const [cacheMetrics, setCacheMetrics] = useState(null);
+  const [cart, setCart] = useState([]);
+  const [cartError, setCartError] = useState("");
+  const [cartBusy, setCartBusy] = useState(false);
 
   const isProfessor = user?.role === "professor";
 
@@ -199,6 +219,7 @@ function App() {
     setPage(1);
     setData({ total: 0, pages: 0, items: [] });
     setAnalytics(null);
+    setCart([]);
     setError("");
     setUser({
       username: result.username,
@@ -215,6 +236,7 @@ function App() {
     } finally {
       setUser(null);
       setAnalytics(null);
+      setCart([]);
       setData({ total: 0, pages: 0, items: [] });
       setLogoutLoading(false);
     }
@@ -255,10 +277,76 @@ function App() {
     }
   }, [user, filters, page]);
 
+  const loadCart = useCallback(async () => {
+    if (!user) return;
+    try {
+      const result = await apiRequest("/api/v1/cart");
+      setCart(result.items || []);
+      setCartError("");
+    } catch (err) {
+      setCartError(err.message || "Não foi possível carregar o carrinho.");
+    }
+  }, [user]);
+
+  useEffect(() => { loadCart(); }, [loadCart]);
+
+  async function addToCart(item) {
+    setCartBusy(true);
+    try {
+      await apiRequest("/api/v1/cart/items", {
+        method: "POST",
+        body: JSON.stringify({ document_id: item.id })
+      });
+      await loadCart();
+    } catch (err) {
+      setCartError(err.message || "Não foi possível adicionar a questão.");
+    } finally {
+      setCartBusy(false);
+    }
+  }
+
+  async function removeFromCart(item) {
+    try {
+      await apiRequest(`/api/v1/cart/items/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      await loadCart();
+    } catch (err) {
+      setCartError(err.message || "Não foi possível remover a questão.");
+    }
+  }
+
+  async function clearCart() {
+    try {
+      await apiRequest("/api/v1/cart", { method: "DELETE" });
+      setCart([]);
+    } catch (err) {
+      setCartError(err.message || "Não foi possível limpar o carrinho.");
+    }
+  }
+
+  async function exportCart(format) {
+    try {
+      const response = await fetch(`${API_URL}/api/v1/cart/export?format=${format}`, { credentials: "include" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || `Falha na exportação (HTTP ${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = format === "pdf" ? "simulado-enade.pdf" : "simulado-enade.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setCartError(err.message || "Não foi possível exportar o simulado.");
+    }
+  }
+
   useEffect(() => {
     if (!user || !isProfessor) {
       setAnalytics(null);
       setAnalyticsError("");
+      setCacheMetrics(null);
       return;
     }
 
@@ -268,24 +356,30 @@ function App() {
       setAnalyticsError("");
       const params = new URLSearchParams();
 
-      ["year", "modality", "document_type"].forEach((key) => {
+      ["year", "modality", "document_type", "area", "course"].forEach((key) => {
         if (filters[key]) params.set(key, filters[key]);
       });
 
       try {
-        const result = await apiRequest(
-          `/api/v1/analytics?${params.toString()}`
-        );
-        if (active) setAnalytics(result);
+        const [result, cacheResult] = await Promise.all([
+          apiRequest(`/api/v1/analytics?${params.toString()}`),
+          apiRequest("/api/v1/analytics/cache")
+        ]);
+        if (active) {
+          setAnalytics(result);
+          setCacheMetrics(cacheResult);
+        }
       } catch (err) {
         if (!active) return;
 
         if (err.status === 401) {
           setUser(null);
           setAnalytics(null);
+          setCacheMetrics(null);
         } else {
           setAnalyticsError(err.message);
           setAnalytics(null);
+          setCacheMetrics(null);
         }
       }
     }
@@ -422,6 +516,10 @@ function App() {
                   <span>Tipos de documento</span>
                   <strong>{analytics.by_document_type.length}</strong>
                 </article>
+                <article className="metric-card">
+                  <span>Hit rate Redis</span>
+                  <strong>{cacheMetrics ? `${(cacheMetrics.hit_rate * 100).toFixed(1)}%` : "—"}</strong>
+                </article>
               </div>
 
               <div className="charts-grid">
@@ -430,6 +528,17 @@ function App() {
                 <BarChart title="Documentos" items={analytics.by_document_type} />
                 <BarChart title="Tipos de questão" items={analytics.by_question_type} />
                 <BarChart title="Tipos de registro" items={analytics.by_record_type} />
+                <BarChart title="Registros por área" items={analytics.by_area || []} />
+                <BarChart title="Registros por curso" items={analytics.by_course || []} />
+                <BarChart
+                  title="Competências por ano"
+                  items={(analytics.competencies_over_time || []).flatMap((bucket) =>
+                    (bucket.competencies?.buckets || []).map((entry) => ({
+                      label: `${bucket.key} · ${entry.key}`,
+                      count: entry.doc_count
+                    }))
+                  )}
+                />
               </div>
             </>
           )}
@@ -488,7 +597,23 @@ function App() {
               <select name="modality" value={draft.modality} onChange={updateDraft}>
                 <option value="">Todas</option>
                 <option value="regular">Regular</option>
+                <option value="licenciaturas">Licenciaturas</option>
               </select>
+            </label>
+
+            <label className="field">
+              <span>Área</span>
+              <input name="area" value={draft.area} onChange={updateDraft} placeholder="Ex.: Computação" />
+            </label>
+
+            <label className="field">
+              <span>Curso</span>
+              <input name="course" value={draft.course} onChange={updateDraft} placeholder="Ex.: Sistemas de Informação" />
+            </label>
+
+            <label className="field">
+              <span>Competência</span>
+              <input name="competency" value={draft.competency} onChange={updateDraft} placeholder="Competência" />
             </label>
 
             <label className="field">
@@ -528,6 +653,31 @@ function App() {
           </div>
         </form>
 
+        <section className="cart-panel">
+          <div className="results-heading">
+            <div>
+              <span className="eyebrow">SEU SIMULADO</span>
+              <h2>Carrinho de questões ({cart.length})</h2>
+            </div>
+            <div className="form-actions">
+              <button className="button button-ghost" type="button" onClick={clearCart} disabled={!cart.length}>Limpar</button>
+              {isProfessor && <>
+                <button className="button button-ghost" type="button" onClick={() => exportCart("json")} disabled={!cart.length}>Exportar JSON</button>
+                <button className="button button-primary" type="button" onClick={() => exportCart("pdf")} disabled={!cart.length}>Exportar PDF</button>
+              </>}
+            </div>
+          </div>
+          {cartError && <div className="message error">{cartError}</div>}
+          {cart.length === 0 ? <p className="message">Adicione questões aos resultados para montar seu simulado.</p> : (
+            <div className="cart-items">
+              {cart.map((item) => <div className="cart-item" key={item.id}>
+                <span>{item.question_number ? `Questão ${item.question_number}` : item.source_file} · {item.year || "Ano não informado"}</span>
+                <button className="button button-ghost" type="button" onClick={() => removeFromCart(item)}>Remover</button>
+              </div>)}
+            </div>
+          )}
+        </section>
+
         <section className="results-section">
           <div className="results-heading">
             <div>
@@ -563,7 +713,7 @@ function App() {
                 </h3>
 
                 <p className="question-text">
-                  {item.text || "Texto não disponível."}
+                  {renderHighlighted(item)}
                 </p>
 
                 <div className="metadata">
@@ -578,6 +728,12 @@ function App() {
                         : ""}
                     </span>
                   )}
+                </div>
+
+                <div className="form-actions">
+                  <button className="button button-ghost" type="button" disabled={cartBusy || cart.some((entry) => entry.id === item.id)} onClick={() => addToCart(item)}>
+                    {cart.some((entry) => entry.id === item.id) ? "No carrinho" : "Adicionar ao carrinho"}
+                  </button>
                 </div>
 
                 <div className="source-link">

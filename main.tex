@@ -81,7 +81,7 @@ A arquitetura utiliza Docker Compose para orquestrar os serviços. Os principais
     \item \textbf{Elasticsearch:} armazena os registros e oferece recursos de pesquisa;
     \item \textbf{FastAPI:} disponibiliza endpoints para consulta e indicadores;
     \item \textbf{React e Vite:} compõem a interface web;
-    \item \textbf{Redis:} armazena as sessões da API, com expiração configurada; o cache de consultas ainda não foi implementado;
+    \item \textbf{Redis:} armazena sessões, cache de consultas e carrinho de questões, com expiração configurada;
     \item \textbf{LDAP e Kerberos:} fornecem serviços de identidade, autenticação e controle de acesso.
 \end{itemize}
 
@@ -115,13 +115,13 @@ A separação entre coleta, mensageria, armazenamento e consulta permite que cad
 
 A fonte de dados utilizada foi o portal oficial do INEP, responsável pela disponibilização de documentos relacionados ao ENADE.
 
-O processo de coleta contemplou documentos das modalidades Regular e Licenciaturas, considerando materiais associados à área de Computação. Foram identificados documentos de diferentes anos e tipos, incluindo provas e gabaritos.
+A execução de referência contemplou documentos das modalidades Regular e Licenciaturas, com foco inicial em materiais associados à área de Computação. O coletor foi posteriormente alterado para descobrir os PDFs vinculados nas páginas oficiais sem restringir a busca por termos de Computação. Essa coleta ampliada ainda precisa ser executada; portanto, os números apresentados nesta seção continuam referentes à execução anterior. Em auditoria offline dos 127 registros existentes no manifesto, a inferência de curso utilizou o nome do arquivo, a URL e a descrição disponível, identificando 82 cursos. Essa análise não alterou o manifesto nem representa a execução da coleta ampliada.
 
 O pipeline foi implementado em Python e organizado em operações de coleta, extração e execução conjunta. Os arquivos PDF são armazenados localmente, e seus metadados são registrados em um manifesto.
 
 \subsection{Extração e estruturação}
 
-A extração textual foi realizada com a biblioteca PyMuPDF. O conteúdo extraído foi organizado em registros JSONL, permitindo que cada registro fosse processado individualmente nas etapas posteriores.
+A extração textual utiliza PyMuPDF e possui fallback opcional de OCR com Tesseract para páginas com pouco texto, desde que os pacotes Python e os idiomas necessários estejam instalados. O pipeline também registra a quantidade de imagens e desenhos por página. Esses indicadores identificam conteúdo visual, mas não realizam a conversão semântica de fórmulas, diagramas e tabelas para LaTeX, Mermaid ou Markdown.
 
 O manifesto registra informações dos documentos, enquanto os arquivos processados armazenam os registros extraídos. Também foram gerados arquivos de métricas e uma amostra reproduzível para inspeção.
 
@@ -155,7 +155,7 @@ A distribuição dos registros demonstra que a maior parte do conteúdo foi clas
 
 \subsection{Inspeção da amostra}
 
-Foi gerada uma amostra de 50 registros, utilizando uma semente fixa para permitir a reprodução da seleção. A amostra contém 45 registros classificados como questões e cinco registros classificados como páginas.
+Na execução de referência, foi gerada uma amostra de 50 registros com semente fixa, contendo 45 questões e cinco registros de página. Portanto, essa amostra não atende ao mínimo de 50 questões. O pipeline foi alterado para selecionar somente registros do tipo questão, e o script \texttt{scripts/create-validation-sample.py} gera uma planilha para revisão manual; a nova amostra ainda precisa ser gerada e validada nos PDFs de origem.
 
 A distribuição da amostra contempla 25 registros da modalidade Regular e 25 da modalidade Licenciaturas. Quanto ao tipo de documento, foram observados 49 registros associados a gabaritos e um associado a prova.
 
@@ -169,7 +169,7 @@ Essa inspeção permite verificar aspectos básicos da extração, como presenç
 
 O Apache Kafka foi utilizado como mecanismo de mensageria entre o processamento dos registros e sua indexação no mecanismo de busca.
 
-Os registros são publicados no tópico \texttt{enade.questions}, organizado em três partições. O consumidor utiliza o grupo \texttt{enade-elasticsearch-indexer} para processar as mensagens.
+Os registros são publicados no tópico \texttt{enade.questions}, organizado em três partições para permitir paralelismo de consumo até o limite de três tarefas simultâneas no cenário de referência. O ambiente utiliza um único broker KRaft, escolha que simplifica o laboratório, mas não oferece tolerância à perda do broker. O consumidor utiliza o grupo \texttt{enade-elasticsearch-indexer}.
 
 A comunicação com o Kafka foi configurada com SASL/GSSAPI, utilizando autenticação Kerberos. O consumidor opera com confirmação manual de offsets (\texttt{enable.auto.commit=false}) e confirma a mensagem original somente após a indexação bem-sucedida no Elasticsearch.
 
@@ -181,7 +181,7 @@ Falhas transitórias, como indisponibilidade ou erro de conexão com o Elasticse
 
 O Elasticsearch foi utilizado como mecanismo de armazenamento e pesquisa dos registros estruturados.
 
-Os documentos foram indexados no índice \texttt{enade-questions}. A identificação determinística dos documentos utiliza hash SHA-256, contribuindo para a consistência da indexação.
+A configuração atual prepara o índice \texttt{enade-questions-v2}, com um shard primário e nenhuma réplica, decisão adequada ao nó único do laboratório para evitar réplicas não alocadas, mas sem redundância. O mapping explícito utiliza analisador em português, stemming, stopwords e sinônimos. O script \texttt{scripts/bootstrap-index.sh} cria o índice e, quando necessário, migra os documentos do índice anterior \texttt{enade-questions} por meio de \texttt{\_reindex}, sem apagar a origem. A execução dessa migração ainda deve ser confirmada no ambiente de entrega. A identificação determinística utiliza hash SHA-256.
 
 Na verificação realizada, o índice apresentou 3.884 documentos e aproximadamente 15,5 MB de armazenamento. O cluster apresentou estado \textit{yellow}, relacionado à existência de réplicas não alocadas na configuração de nó único. Os fragmentos primários permaneceram ativos e os dados estavam disponíveis para consulta.
 
@@ -219,10 +219,12 @@ Entre as rotas verificadas estão:
 \begin{itemize}
     \item \texttt{GET /health}: verifica a disponibilidade da API;
     \item \texttt{GET /api/v1/questions}: consulta os registros com filtros e paginação;
-    \item \texttt{GET /api/v1/analytics}: disponibiliza indicadores agregados.
+    \item \texttt{GET /api/v1/analytics}: disponibiliza indicadores agregados por ano, área, curso e competência;
+    \item \texttt{GET /api/v1/analytics/cache}: apresenta métricas do cache para professores;
+    \item \texttt{/api/v1/cart}: gerencia o carrinho da sessão e exporta simulados em PDF ou JSON para professores.
 \end{itemize}
 
-A consulta de questões permite utilizar filtros por texto, ano, tipo de documento, modalidade, tipo de questão e tipo de registro. Também são disponibilizados parâmetros de paginação.
+A consulta de questões oferece filtros por texto, ano, tipo de documento, modalidade, tipo de questão, tipo de registro, área, curso, competência e objeto de conhecimento, além de paginação. A busca textual considera texto, curso, área e metadados de competências, permitindo resultados de diferentes cursos para um mesmo tema. Quando há termo de busca, a API solicita trechos destacados ao Elasticsearch.
 
 Na avaliação da API, a consulta retornou 3.884 registros no total. Para a configuração de cinco registros por página, foram identificadas 777 páginas.
 
@@ -232,7 +234,7 @@ Os indicadores agregados apresentaram 3.884 registros, sendo 3.557 questões e 3
 
 A interface foi desenvolvida utilizando React e Vite. Seu objetivo é permitir que os usuários consultem os registros por meio de uma aplicação web, sem necessidade de interagir diretamente com o Elasticsearch.
 
-O frontend consome os endpoints da API e oferece recursos de pesquisa, filtros e visualização dos resultados.
+O frontend consome os endpoints da API e oferece pesquisa, filtros, destaque de termos e visualização dos resultados. Também disponibiliza carrinho persistido no Redis por sessão. Professores podem exportar a seleção em PDF ou JSON; a API impede que alunos adicionem ao carrinho registros que não sejam classificados como prova.
 
 A construção de produção do frontend foi executada com sucesso, e a aplicação apresentou resposta HTTP 200 na verificação realizada.
 
@@ -256,9 +258,7 @@ Apesar dos resultados, a infraestrutura deve passar por revisão de credenciais 
 
 \section{Cache e Gerenciamento de Sessão}
 
-O Redis foi configurado com autenticação, persistência AOF, política de remoção \texttt{allkeys-lru} e limite de memória de 256 MB. Na aplicação, o Redis é utilizado para armazenar sessões de autenticação, com identificador aleatório e TTL de 1.800 segundos. Os fluxos de login, consulta da sessão e logout utilizam esse armazenamento.
-
-É importante distinguir gerenciamento de sessão de cache de consultas: não foi implementada uma camada de cache de resultados da API. Por isso, não há hit rate de cache a reportar; essa métrica permanece não aplicável à implementação atual. Uma evolução futura poderá adicionar cache de consultas com políticas explícitas de expiração e invalidação.
+O Redis utiliza autenticação, persistência AOF, limite de memória de 256 MB e política \texttt{volatile-ttl}. As sessões e o carrinho possuem TTL de 1.800 segundos; o cache de consultas utiliza TTL padrão de 60 segundos, configurável por variável de ambiente. Após cada indexação confirmada, o consumidor incrementa uma versão global, invalidando logicamente resultados antigos. A API contabiliza hits e misses e disponibiliza \texttt{GET /api/v1/analytics/cache} para professores. A métrica de hit rate deve ser coletada no ambiente integrado após a atualização.
 
 \section{Avaliação Experimental}
 
@@ -270,7 +270,7 @@ A API respondeu com HTTP 200 na rota de saúde. A documentação OpenAPI também
 
 A consulta de indicadores retornou 3.884 registros, enquanto a consulta paginada permitiu recuperar os dados em páginas.
 
-Foram adicionados cinco testes automatizados específicos para o consumidor Kafka: indexação bem-sucedida com commit, encaminhamento de JSON inválido à DLQ, ausência de commit diante de falha transitória do Elasticsearch, ausência de commit quando a publicação na DLQ não é confirmada e determinismo do identificador de documento. Os cinco testes foram aprovados. No conjunto do projeto, foram aprovados 21 testes automatizados, além de 10 subtestes. Além disso, o teste integrado confirmou o envio efetivo de uma mensagem inválida à DLQ e a confirmação posterior do offset original.
+A suíte atual contém 28 testes automatizados e 10 subtestes, incluindo verificações dos filtros adicionais, highlight, cache, autorização do carrinho e inferência de curso. Na auditoria isolada, os testes passaram com stubs para dependências externas indisponíveis no ambiente de auditoria. A execução completa com Redis, LDAP, Kafka e Elasticsearch reais deve ser repetida após a reconstrução dos containers; o teste integrado anterior da DLQ permanece como evidência da versão de referência.
 
 \subsection{Latência da API}
 
@@ -309,7 +309,7 @@ Esses valores representam medições pontuais do ambiente de desenvolvimento. O 
 
 \subsection{Limitações da avaliação}
 
-As métricas disponíveis registram documentos, páginas e registros processados, mas não incluem duração total nem timestamps suficientes para calcular retrospectivamente a vazão em documentos por segundo. O lag zero do Kafka é uma observação pontual, não uma medida de throughput. O teste de API foi sequencial, sem carga concorrente. Também não foi medida taxa de acerto de cache: o Redis gerencia sessões, não consultas.
+A instrumentação foi ampliada para registrar duração e documentos por segundo no extrator, produtor e consumidor, além de observar o lag das partições e disponibilizar contadores do cache Redis. Essas métricas ainda precisam ser coletadas novamente após a atualização. O lag zero do Kafka apresentado anteriormente é uma observação pontual, não uma medida de throughput. O teste de API disponível continua sequencial, sem carga concorrente.
 
 A amostra manual contém 50 registros, sendo 45 questões e cinco registros de página. Portanto, não atende ao requisito de pelo menos 50 questões e deve ser interpretada como análise exploratória, não como validação semântica representativa.
 
@@ -317,22 +317,22 @@ Uma avaliação mais abrangente deverá incluir instrumentação temporal do pip
 
 \section{Limitações e Trabalhos Futuros}
 
-A extração utiliza o texto digital dos PDFs por meio do PyMuPDF. Não há OCR para páginas digitalizadas nem processamento específico de fórmulas, diagramas ou outros elementos visuais. A segmentação e a classificação dependem de padrões textuais e podem gerar registros não classificados ou exigir revisão. Os metadados de área e curso não são preenchidos pelo extrator, e os campos de competências e objetos de conhecimento permanecem vazios.
+A extração utiliza PyMuPDF e oferece OCR opcional com Tesseract para páginas com pouco texto. O pipeline registra imagens e desenhos, mas não converte fórmulas, diagramas e tabelas para LaTeX, Mermaid ou Markdown. A inferência de área e curso depende das descrições disponíveis nos links oficiais e pode não identificar todos os casos. Competências e objetos de conhecimento permanecem vazios até extração validada ou anotação manual.
 
-A API oferece busca textual, filtros por ano, tipo de documento, modalidade, tipo de questão e tipo de registro, além de paginação e agregações. Não implementa filtros por área, curso ou competência, destaque de termos ou exportação de resultados. O Redis é utilizado para sessões de autenticação, com TTL de 1.800 segundos, sem cache de consultas.
+A API implementa filtros por área, curso e competência, busca interdisciplinar por texto, highlight, cache Redis com TTL e invalidação por versão, carrinho por sessão e exportação PDF/JSON para professores. Essas funcionalidades foram adicionadas ao código, mas ainda precisam de validação integrada no ambiente de entrega. O cache não possui hit rate medido após a alteração.
 
 A infraestrutura de referência utiliza um broker Kafka e Elasticsearch em modo \texttt{single-node}, adequados ao protótipo, mas sem alta disponibilidade ou redundância entre nós. No ambiente integrado, Kafka utiliza \texttt{SASL\_PLAINTEXT}, que autentica os clientes sem cifrar o tráfego, e LDAP está configurado com \texttt{LDAP\_TLS=false}. Essas configurações precisam ser fortalecidas antes de uma implantação de produção. Ainda são necessários testes adicionais de resiliência, incluindo indisponibilidade real do Elasticsearch, reinício do consumidor e reprocessamento após falhas.
 
-Como trabalhos futuros, destacam-se:
+Como atividades ainda necessárias, destacam-se:
 \begin{itemize}
-    \item ampliar a coleta e validar semanticamente uma amostra com pelo menos 50 questões;
-    \item enriquecer os metadados e melhorar a classificação dos registros;
-    \item avaliar OCR para documentos digitalizados e tratamento de elementos visuais;
-    \item instrumentar duração e vazão da ingestão e executar testes concorrentes da API;
-    \item implementar cache de consultas, com políticas de expiração e invalidação, caso necessário;
-    \item ampliar os testes de resiliência e o monitoramento dos serviços;
-    \item adotar TLS nos transportes LDAP e Kafka e topologia redundante em produção;
-    \item ampliar os recursos analíticos e os filtros disponíveis na interface.
+    \item executar a coleta ampliada e confirmar a cobertura de cursos e edições;
+    \item revisar manualmente pelo menos 50 questões e preencher competências e objetos de conhecimento;
+    \item converter semanticamente fórmulas, diagramas e tabelas para formatos estruturados;
+    \item executar o bootstrap do novo índice e validar analisador, sinônimos e migração;
+    \item medir vazão, lag, hit rate e desempenho concorrente após a atualização;
+    \item executar testes reais de falha e recuperação do consumidor e Elasticsearch;
+    \item habilitar e validar TLS nos transportes LDAP e Kafka;
+    \item avaliar topologia redundante para eliminar pontos únicos de falha.
 \end{itemize}
 
 \section{Uso de IA Generativa}
@@ -349,9 +349,9 @@ A solução integrou tecnologias de Big Data e serviços conteinerizados, inclui
 
 Também foram implementados mecanismos de autenticação e controle de acesso com LDAP e Kerberos, além de comunicação protegida por TLS no Elasticsearch. Os testes funcionais e de segurança demonstraram o funcionamento dos componentes avaliados.
 
-A avaliação sequencial da API apresentou latência média de 20,38 ms em 100 requisições. Embora esse resultado seja positivo para o cenário testado, ele não representa uma avaliação de carga concorrente ou uma garantia de desempenho em produção. O hit rate de cache não foi medido, pois a aplicação utiliza Redis para sessões, mas não implementa cache de consultas.
+A avaliação de referência da API apresentou latência média de 20,38 ms em 100 requisições sequenciais. Esse resultado não representa carga concorrente. A implementação atual acrescenta cache de consultas, carrinho, exportação e instrumentação de vazão, mas os resultados integrados dessas novas funções ainda precisam ser coletados. O transporte Kafka e LDAP permanece sem TLS na configuração validada.
 
-Conclui-se que os objetivos centrais de construção da infraestrutura foram alcançados. A implementação da DLQ acrescenta um mecanismo validado de isolamento de mensagens permanentemente inválidas, enquanto falhas transitórias permanecem sujeitas a nova tentativa por meio da ausência de commit. A solução estabelece uma base para exploração de dados educacionais e pode ser ampliada com melhorias na validação dos documentos, monitoramento, desempenho, cache de consultas e testes adicionais de resiliência.
+A solução estabelece uma base funcional para exploração de dados educacionais, com mecanismos de mensageria, indexação, autenticação, busca e interface. A DLQ e o controle de offsets foram validados na execução de referência. As novas funcionalidades de cache, carrinho, exportação e enriquecimento de busca foram implementadas no código e aguardam validação integrada. A cobertura ampliada, a revisão semântica, a conversão de elementos visuais, a criptografia dos transportes e os testes reais de resiliência continuam sendo limitações relevantes.
 
 \section{Divisão das Atividades}
 
@@ -398,4 +398,102 @@ Acesso em: 6 dez. 2026.
 
 \end{thebibliography}
 
+% EVIDENCIAS-VALIDACAO-2026-12-06
+\section{Evidências de validação do ambiente}
+\label{sec:evidencias-validacao}
+
+Em 6 de dezembro de 2026, foram executadas verificações automatizadas e
+testes dos serviços em execução no ambiente de desenvolvimento.
+
+\subsection{Testes automatizados}
+A suíte Python apresentou 28 testes aprovados e 10 subtestes adicionais
+aprovados. A verificação de dependências com \texttt{pip check}, a
+compilação sintática dos módulos Python com \texttt{compileall}, a
+verificação sintática dos scripts Bash e a validação da configuração
+Docker Compose foram concluídas sem erros.
+
+\subsection{Testes dos serviços}
+\begin{itemize}
+  \item API: endpoint \texttt{/health} respondeu HTTP 200 e confirmou
+  conexões com Elasticsearch e Redis.
+  \item Frontend: respondeu HTTP 200.
+  \item Elasticsearch: conexão autenticada confirmada, versão 8.17.4.
+  \item Redis: comando \texttt{PING} respondeu \texttt{PONG}.
+  \item Streaming: logs anteriores registraram documentos indexados e
+  confirmados até o offset 2859 da partição 0.
+\end{itemize}
+
+\subsection{Limitações e próximos testes}
+O consumidor de streaming foi pausado intencionalmente durante a
+preparação do índice e a atualização dos serviços. A nova imagem do
+consumidor ainda precisa ser iniciada e validada. Também permanecem
+pendentes a inspeção dos índices e seus mapeamentos, a validação da
+quantidade de documentos e os testes integrados de pesquisa, filtros,
+carrinho, exportação e analytics.
+
+As evidências apresentadas correspondem ao ambiente de desenvolvimento
+e não devem ser interpretadas, isoladamente, como homologação de produção.
+
+
+\subsection{Auditoria da inferência de cursos}
+
+Foi realizada uma auditoria offline dos 127 registros do manifesto,
+utilizando o nome do arquivo, a URL e a descrição como entradas para
+a função de inferência de curso. Foram identificados 82 documentos
+(64,6\%), enquanto 45 (35,4\%) permaneceram sem classificação automática.
+
+A distribuição obtida foi:
+
+\begin{itemize}
+    \item Ciência da Computação: 30 documentos;
+    \item Engenharia de Computação: 24 documentos;
+    \item Análise e Desenvolvimento de Sistemas: 10 documentos;
+    \item Redes de Computadores: 9 documentos;
+    \item Gestão da Tecnologia da Informação: 7 documentos;
+    \item Sistemas de Informação: 2 documentos.
+\end{itemize}
+
+Os registros genéricos, como aqueles identificados apenas como
+Computação, permaneceram sem classificação quando não havia evidência
+suficiente. A auditoria foi realizada em memória: não alterou o
+manifesto, não reextraiu PDFs e não atualizou o índice Elasticsearch.
+Assim, os 82 resultados representam inferências sobre os metadados
+disponíveis, e não documentos já enriquecidos no índice.
+
+\subsection{Auditoria dos metadados do índice}
+
+Consulta de agregações executada diretamente no Elasticsearch,
+índice \texttt{enade-questions-v2}:
+
+\begin{itemize}
+    \item Total: 3.884 documentos.
+    \item Registros \texttt{question}: 3.557.
+    \item Registros \texttt{page}: 327.
+    \item Documentos com \texttt{area}: 0.
+    \item Documentos com \texttt{course}: 0.
+    \item Documentos com \texttt{competencies}: 0.
+    \item Tipos de documento: \texttt{gabarito} (3.556) e
+    \texttt{prova} (328).
+    \item Perfis de origem: \texttt{exam} (3.262),
+    \texttt{answer\_key} (326), \texttt{unknown} (173) e
+    \texttt{answer\_standard} (123).
+    \item Consulta concluída com um shard bem-sucedido e nenhum shard
+    com falha.
+\end{itemize}
+
+\textbf{Conclusão:} os filtros por área, curso e competências ainda
+não podem ser validados funcionalmente com os dados atualmente
+indexados. É necessário validar o enriquecimento na coleta e a
+reindexação antes de declarar esses filtros como alimentados por
+dados reais.
+
 \end{document}
+
+\subsection{Revalidação da suíte automatizada}
+Em 06/12/2026, a suíte automatizada foi executada no ambiente virtual Python 3.12, com resultado de 28 testes aprovados, 10 subtestes aprovados e nenhuma falha, em 1,13 segundo. Os filtros de área, curso, competências e objetos de conhecimento foram alinhados ao mapeamento efetivo do índice \texttt{enade-questions-v2}. Foram registrados oito avisos de dependências e depreciação, sem falhas nos testes.
+
+\subsection{Validação da API reconstruída}
+Em 06/12/2026, a imagem Docker da API foi reconstruída e o contêiner reiniciado. O endpoint \texttt{GET /health} retornou HTTP 200, confirmando conexão com Elasticsearch e Redis e autenticação Kerberos como \texttt{api-reader/api-reader}. Os logs confirmaram a inicialização completa do Uvicorn. Foi observado um aviso de compatibilidade entre \texttt{requests} e \texttt{urllib3}, sem impacto no health check.
+
+\subsection{Validação dos dados do índice}
+A consulta autenticada ao índice \texttt{enade-questions-v2}, realizada em 06/12/2026, retornou 3.884 documentos. O Elasticsearch informou um shard consultado com sucesso e nenhum shard com falha.

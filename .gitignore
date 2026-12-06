@@ -43,3 +43,7 @@ frontend/dist/
 
 # Backups dos dados processados
 data/backups/
+*.key
+*.p12
+*.pfx
+*.pem

@@ -12,6 +12,12 @@ from urllib.parse import urljoin, urlparse, unquote
 
 import fitz
 import requests
+try:
+    import pytesseract
+    from PIL import Image
+except ImportError:
+    pytesseract = None
+    Image = None
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -141,6 +147,41 @@ def classify_source_role(filename, description="", url=""):
     return "unknown"
 
 
+
+def infer_course(text):
+    value = unicodedata.normalize("NFKD", str(text or "").lower())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = re.sub(r"[^a-z0-9]+", " ", value).strip()
+    patterns = {
+        "Sistemas de Informação": ("sistemas de informacao", "sistema de informacao", "sistemas informacao", "sistema informacao"),
+        "Ciência da Computação": ("ciencia da computacao", "ciencia computacao", "computacao bacharelado"),
+        "Engenharia de Computação": ("engenharia de computacao", "engenharia da computacao", "engenharia computacao"),
+        "Engenharia de Software": ("engenharia de software",),
+        "Análise e Desenvolvimento de Sistemas": ("analise e desenvolvimento de sistemas", "analise desenvolvimento sistemas"),
+        "Redes de Computadores": ("redes de computadores", "redes computadores", "tecnologia redes computadores", "tecnologia em redes computadores"),
+        "Gestão da Tecnologia da Informação": ("gestao da tecnologia da informacao", "gestao tecnologia informacao", "gestao de ti"),
+    }
+    for course, terms in patterns.items():
+        if any(term in value for term in terms):
+            return course
+    return None
+
+
+def extract_page_text(page):
+    text = page.get_text("text", sort=True)
+    method = "text"
+    if len(text.strip()) < 30 and pytesseract is not None and Image is not None:
+        try:
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+            image = Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples)
+            ocr_text = pytesseract.image_to_string(image, lang="por+eng")
+            if len(ocr_text.strip()) > len(text.strip()):
+                text = ocr_text
+                method = "ocr"
+        except Exception as exc:
+            LOG.warning("OCR indisponível na página %s: %s", page.number + 1, exc)
+    return text, method
+
 def fetch_page(session, url):
     response = session.get(url, timeout=45)
     response.raise_for_status()
@@ -200,18 +241,6 @@ def discover_pdfs(session):
                 )
                 description = " ".join(filter(None, (label, context, href)))
 
-                computing_terms = (
-                    "computacao", "computação", "sistema_informacao",
-                    "sistemas de informação", "analise_desenvolvimento",
-                    "análise e desenvolvimento", "redes_computadores",
-                    "redes de computadores", "gestao_tecnologia",
-                    "gestão da tecnologia", "engenharia_software",
-                    "engenharia de software",
-                )
-                normalized = description.lower()
-                if not any(term in normalized for term in computing_terms):
-                    continue
-
                 year = find_year(description) or page_year
                 for ancestor in anchor.parents:
                     if getattr(ancestor, "name", None) in ("li", "tr", "section", "article"):
@@ -222,6 +251,10 @@ def discover_pdfs(session):
                 original_name = Path(parsed.path).name or "documento.pdf"
                 suffix = hashlib.sha1(href.encode("utf-8")).hexdigest()[:8]
                 filename = safe_name(f"{suffix}_{original_name}")
+
+                inferred_course = infer_course(
+                    " ".join((description, original_name, href))
+                )
 
                 found[href] = {
                     "source_url": page_url,
@@ -236,6 +269,8 @@ def discover_pdfs(session):
                         url=href,
                     ),
                     "description": description[:1000],
+                    "course": inferred_course,
+                    "area": "Computação" if inferred_course else None,
                 }
 
     LOG.info("Total de PDFs identificados: %s", len(found))
@@ -326,8 +361,14 @@ def extract_questions(pdf_path, metadata):
     document = fitz.open(pdf_path)
     pages = []
     for number, page in enumerate(document, start=1):
-        text = page.get_text("text", sort=True)
-        pages.append({"page": number, "text": text})
+        text, extraction_method = extract_page_text(page)
+        pages.append({
+            "page": number,
+            "text": text,
+            "extraction_method": extraction_method,
+            "image_count": len(page.get_images(full=True)),
+            "drawing_count": len(page.get_drawings()),
+        })
 
     full_text = "\n".join(
         f"\n[[PAGINA:{page['page']}]]\n{page['text']}" for page in pages
@@ -343,8 +384,12 @@ def extract_questions(pdf_path, metadata):
             page_start = full_text[:start].count("[[PAGINA:")
             page_end = full_text[:end].count("[[PAGINA:")
             number = int(match.group(1))
+            covered_pages = pages[page_start:page_end or page_start + 1]
             records.append(make_record(
-                content, metadata, number, page_start + 1, max(page_start + 1, page_end)
+                content, metadata, number, page_start + 1, max(page_start + 1, page_end),
+                extraction_method=("ocr" if any(p["extraction_method"] == "ocr" for p in covered_pages) else "text"),
+                image_count=sum(p["image_count"] for p in covered_pages),
+                drawing_count=sum(p["drawing_count"] for p in covered_pages),
             ))
     else:
         for page in pages:
@@ -352,14 +397,20 @@ def extract_questions(pdf_path, metadata):
             if content:
                 records.append(make_record(
                     content, metadata, None, page["page"], page["page"],
-                    record_type="page"
+                    record_type="page",
+                    extraction_method=page["extraction_method"],
+                    image_count=page["image_count"],
+                    drawing_count=page["drawing_count"],
                 ))
 
     document.close()
     return records, len(pages)
 
 
-def make_record(text, metadata, number, page_start, page_end, record_type="question"):
+def make_record(
+    text, metadata, number, page_start, page_end, record_type="question",
+    extraction_method="text", image_count=0, drawing_count=0,
+):
     normalized = re.sub(r"[ \t]+", " ", text)
     normalized = re.sub(r"\n{3,}", "\n\n", normalized).strip()
     lower = normalized.lower()
@@ -389,8 +440,8 @@ def make_record(text, metadata, number, page_start, page_end, record_type="quest
             description=metadata.get("description", ""),
             url=metadata.get("url", ""),
         ),
-        "area": None,
-        "course": None,
+        "area": metadata.get("area"),
+        "course": metadata.get("course"),
         "knowledge_objects": [],
         "competencies": [],
         "source_file": metadata.get("local_path"),
@@ -398,6 +449,10 @@ def make_record(text, metadata, number, page_start, page_end, record_type="quest
         "source_sha256": metadata.get("sha256"),
         "page_start": page_start,
         "page_end": page_end,
+        "extraction_method": extraction_method,
+        "page_image_count": image_count,
+        "page_drawing_count": drawing_count,
+        "has_visual_elements": bool(image_count or drawing_count),
         "text": normalized,
         "extracted_at": now(),
     }
@@ -411,8 +466,9 @@ def extract():
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     output = OUT_DIR / "questions.jsonl"
+    started_monotonic = time.monotonic()
     metrics = {
-        "generated_at": now(),
+        "started_at": now(),
         "documents_seen": len(manifest),
         "documents_extracted": 0,
         "documents_failed": 0,
@@ -449,12 +505,23 @@ def extract():
 
     import random
 
-    sample = []
+    questions = []
     if output.exists():
         with output.open(encoding="utf-8") as source:
-            sample = [json.loads(line) for line in source if line.strip()]
-    random.Random(42).shuffle(sample)
-    sample = sample[:50]
+            questions = [
+                json.loads(line) for line in source
+                if line.strip() and json.loads(line).get("record_type") == "question"
+            ]
+    random.Random(42).shuffle(questions)
+    sample = questions[:50]
+    metrics["finished_at"] = now()
+    metrics["duration_seconds"] = round(time.monotonic() - started_monotonic, 3)
+    metrics["records_per_second"] = round(
+        metrics["records_extracted"] / metrics["duration_seconds"], 3
+    ) if metrics["duration_seconds"] > 0 else None
+    metrics["questions_available_for_validation"] = len(questions)
+    metrics["validation_sample_questions"] = len(sample)
+    metrics["validation_sample_meets_minimum"] = len(sample) >= 50
 
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     (METRICS_DIR / "amostra-50-questoes.json").write_text(
@@ -464,6 +531,8 @@ def extract():
         json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     LOG.info("Extração concluída: %s", json.dumps(metrics, ensure_ascii=False))
+    if len(sample) < 50:
+        LOG.warning("Amostra de validação possui %s questões; são necessárias 50.", len(sample))
     return metrics
 
 
