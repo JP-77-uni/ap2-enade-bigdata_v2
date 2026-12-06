@@ -76,3 +76,22 @@ curl -fsS --cacert "$CA" \
 
 echo
 echo "Role e mapping do indexador configurados."
+
+echo
+echo "Configurando role exclusiva de leitura da API..."
+curl -fsS --cacert "$CA" \
+    -u "elastic:${ELASTICSEARCH_PASSWORD}" \
+    -X PUT "$ES_URL/_security/role/enade_api_reader" \
+    -H 'Content-Type: application/json' \
+    -d '{"cluster":[],"indices":[{"names":["enade-*"],"privileges":["read","view_index_metadata"],"allow_restricted_indices":false}]}'
+
+echo
+echo "Configurando mapping da API de leitura..."
+curl -fsS --cacert "$CA" \
+    -u "elastic:${ELASTICSEARCH_PASSWORD}" \
+    -X PUT "$ES_URL/_security/role_mapping/mapping_enade_api_reader" \
+    -H 'Content-Type: application/json' \
+    -d '{"enabled":true,"roles":["enade_api_reader"],"rules":{"all":[{"field":{"username":"api-reader/api-reader"}},{"field":{"realm.name":"kerb1"}}]}}'
+
+echo
+echo "Role e mapping da API de leitura configurados."

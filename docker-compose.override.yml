@@ -45,7 +45,7 @@ services:
     networks:
       - enade-network
     healthcheck:
-      test: ["CMD-SHELL", "test -s /etc/security/keytabs/kafka.keytab && test -s /etc/security/keytabs/elasticsearch.keytab && test -s /etc/security/keytabs/api.keytab"]
+      test: ["CMD-SHELL", "test -s /etc/security/keytabs/kafka.keytab && test -s /etc/security/keytabs/elasticsearch.keytab && test -s /etc/security/keytabs/api.keytab && test -s /etc/security/keytabs/api-reader.keytab"]
       interval: 10s
       timeout: 5s
       retries: 20
@@ -100,6 +100,32 @@ services:
       - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
       - ./secrets/elasticsearch/runtime-certs/http-ca.crt:/etc/ssl/certs/enade-http-ca.crt:ro
       - ./data/processed:/app/data/processed:ro
+    networks:
+      - enade-network
+
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/api/Dockerfile
+    hostname: api
+    restart: unless-stopped
+    depends_on:
+      kerberos:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KERBEROS_REALM: ${KERBEROS_REALM}
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_CA: /etc/ssl/certs/enade-http-ca.crt
+      ELASTICSEARCH_INDEX: enade-questions
+    ports:
+      - "8000:8000"
+    volumes:
+      - security_data:/etc/security/keytabs:ro
+      - ./infrastructure/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./secrets/elasticsearch/runtime-certs/http-ca.crt:/etc/ssl/certs/enade-http-ca.crt:ro
     networks:
       - enade-network
 

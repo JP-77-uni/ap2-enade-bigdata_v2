@@ -74,10 +74,12 @@ ensure_keytab() {
 create_principal "kafka/kafka@${REALM}"
 create_principal "HTTP/elasticsearch@${REALM}"
 create_principal "api/api@${REALM}"
+create_principal "api-reader/api-reader@${REALM}"
 
 ensure_keytab "kafka/kafka@${REALM}" "kafka.keytab"
 ensure_keytab "HTTP/elasticsearch@${REALM}" "elasticsearch.keytab"
 ensure_keytab "api/api@${REALM}" "api.keytab"
+ensure_keytab "api-reader/api-reader@${REALM}" "api-reader.keytab"
 
 # Kafka e Elasticsearch executam como UID 1000.
 chown 1000:1000 "${KEYTAB_DIR}/kafka.keytab"
@@ -87,6 +89,8 @@ chmod 0400 "${KEYTAB_DIR}/elasticsearch.keytab"
 
 # A API executa com UID 1001 e acesso exclusivo ao seu keytab.
 chown 1001:1001 "${KEYTAB_DIR}/api.keytab"
+chown 1002:1002 "${KEYTAB_DIR}/api-reader.keytab"
+chmod 0400 "${KEYTAB_DIR}/api-reader.keytab"
 chmod 0400 "${KEYTAB_DIR}/api.keytab"
 
 echo "Principals e keytabs verificados sem rotacionar chaves existentes."
