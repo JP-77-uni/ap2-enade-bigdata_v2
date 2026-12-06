@@ -129,6 +129,20 @@ services:
     networks:
       - enade-network
 
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    hostname: frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+    networks:
+      - enade-network
+
 volumes:
   ldap_data:
   ldap_config:
