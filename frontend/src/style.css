@@ -197,3 +197,135 @@ footer a { color: #64d6c5; text-decoration: none; }
   .metric-card { padding: 14px; }
   .metric-card strong { font-size: 23px; }
 }
+
+/* Autenticação e identidade do usuário */
+
+.login-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px 18px;
+  background:
+    radial-gradient(ellipse at 75% 4%, rgba(36, 112, 133, .22), transparent 38%),
+    #0b1220;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 38px;
+  border: 1px solid #26364a;
+  border-radius: 18px;
+  background: #121e2e;
+  box-shadow: 0 24px 80px #0005;
+}
+
+.login-brand {
+  margin-bottom: 38px;
+}
+
+.login-card h1 {
+  margin: 13px 0;
+  font: 600 34px/1.12 'Space Grotesk';
+  letter-spacing: -.04em;
+}
+
+.login-card h1 span {
+  color: #64d6c5;
+}
+
+.login-description {
+  margin-bottom: 26px;
+  color: #a6b3c5;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.login-form {
+  display: grid;
+  gap: 18px;
+}
+
+.login-submit {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.login-submit:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.login-security {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 26px;
+  color: #93a2b7;
+  font-size: 11px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.user-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.user-identity strong {
+  color: #e9eef7;
+  font-size: 12px;
+}
+
+.role-tag {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+
+.role-tag.professor {
+  color: #8ce5d7;
+  background: #193b42;
+}
+
+.role-tag.student {
+  color: #a9c7f2;
+  background: #20344e;
+}
+
+.logout-button {
+  min-height: 36px;
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    height: auto;
+    min-height: 76px;
+    padding: 14px 20px;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .header-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .user-identity {
+    align-items: flex-start;
+  }
+
+  .login-card {
+    padding: 27px 22px;
+  }
+}

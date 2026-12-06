@@ -7,6 +7,7 @@ import fitz
 
 from src.collector.enade_pipeline import (
     classify_document,
+    classify_source_role,
     extract_questions,
     find_year,
     make_record,
@@ -21,6 +22,50 @@ class EnadePipelineTests(unittest.TestCase):
     def test_classify_document(self):
         self.assertEqual(classify_document("Caderno de prova"), "prova")
         self.assertEqual(classify_document("Gabarito oficial"), "gabarito")
+
+    def test_classify_source_role_uses_official_url(self):
+        self.assertEqual(
+            classify_source_role(
+                "03_CIE_COM_BACHAREL_BAIXA.pdf",
+                "Ciência da Computação Prova Gabarito Padrão de resposta",
+                "https://download.inep.gov.br/educacao_superior/enade/provas/2017/03_CIE_COM_BACHAREL_BAIXA.pdf",
+            ),
+            "exam",
+        )
+        self.assertEqual(
+            classify_source_role(
+                "2023_engenharia_da_computacao.pdf",
+                "Padrão de resposta Padrão de resposta",
+                "https://download.inep.gov.br/enade/padrao_resposta/2023_engenharia_da_computacao.pdf",
+            ),
+            "answer_standard",
+        )
+        self.assertEqual(
+            classify_source_role(
+                "2024_Computacao_MP.pdf",
+                "Computação MP",
+                "",
+            ),
+            "unknown",
+        )
+
+    def test_classify_source_role(self):
+        cases = {
+            "2024_Computacao_PV_5.pdf": "exam",
+            "2024_Computacao_PV_ledor.pdf": "exam",
+            "2026_computacao_PV_ampliada.pdf": "exam",
+            "2026_computacao_PV_superampliada.pdf": "exam",
+            "2021_GB_tecnologia.pdf": "answer_key",
+            "GABARITO_COMPUTACAO.pdf": "answer_key",
+            "PADRAO_DE_RESPOSTA_DE_COMPUTACAO.pdf": "answer_standard",
+            "PADRÃO_DE_RESPOSTA.pdf": "answer_standard",
+            "Pad_Resp_Ciencia_Computacao_bach.pdf": "answer_standard",
+            "documento_sem_identificacao.pdf": "unknown",
+        }
+
+        for filename, expected in cases.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(classify_source_role(filename), expected)
 
     def test_record_metadata_and_hash(self):
         record = make_record(

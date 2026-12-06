@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, unquote
@@ -69,6 +70,75 @@ def classify_document(text):
     if "relatório" in value or "relatorio" in value:
         return "relatorio"
     return "outro"
+
+
+
+def classify_source_role(filename, description="", url=""):
+    """
+    Classifica a finalidade do PDF por indicadores específicos.
+    Marcadores PV/GB do arquivo prevalecem sobre diretórios genéricos.
+    """
+    def normalize(value):
+        value = unicodedata.normalize("NFKD", str(value or "").lower())
+        value = "".join(
+            char for char in value
+            if not unicodedata.combining(char)
+        )
+        return re.sub(r"[^a-z0-9]+", "_", value).strip("_")
+
+    name = normalize(Path(str(filename or "")).name)
+    description_text = normalize(description)
+    url_path = str(url or "").split("?", 1)[0].lower()
+    url_segments = [
+        normalize(part)
+        for part in url_path.rstrip("/").split("/")
+        if part
+    ]
+
+    # Padrões de resposta: identificadores específicos.
+    if any(term in name for term in (
+        "padrao_de_resposta",
+        "padrao_resposta",
+        "pad_resp",
+        "padrao_de_resp",
+    )):
+        return "answer_standard"
+
+    if "pr" in name.split("_"):
+        return "answer_standard"
+
+    if "padrao_resposta" in url_segments or "padrao_de_resposta" in url_segments:
+        return "answer_standard"
+
+    if description_text.startswith("padrao_de_resposta"):
+        return "answer_standard"
+
+    # Marcadores do próprio arquivo têm prioridade sobre diretórios.
+    if re.search(r"(^|_)gb($|_)", name):
+        return "answer_key"
+
+    if "gabarito" in name or re.search(r"(^|_)gab(_|$)", name):
+        return "answer_key"
+
+    if re.search(r"(^|_)pv($|_)", name):
+        return "exam"
+
+    # Diretórios exclusivos, sem confundir a pasta combinada
+    # "provas_e_gabaritos" com uma pasta de gabaritos.
+    if "gabaritos" in url_segments or "gabarito" in url_segments:
+        return "answer_key"
+
+    if "provas" in url_segments:
+        return "exam"
+
+    if description_text.startswith("gabarito"):
+        return "answer_key"
+
+    if description_text.startswith("prova_prova"):
+        return "exam"
+
+    # Mapa de prova não é prova nem gabarito.
+    return "unknown"
 
 
 def fetch_page(session, url):
@@ -160,6 +230,11 @@ def discover_pdfs(session):
                     "modality": modality,
                     "year": year,
                     "document_type": classify_document(description),
+                    "source_role": classify_source_role(
+                        original_name,
+                        description=description,
+                        url=href,
+                    ),
                     "description": description[:1000],
                 }
 
@@ -306,6 +381,14 @@ def make_record(text, metadata, number, page_start, page_end, record_type="quest
         "modality": metadata.get("modality"),
         "year": metadata.get("year"),
         "document_type": metadata.get("document_type"),
+        "source_role": classify_source_role(
+            metadata.get("filename")
+            or str(metadata.get("url") or "").split("?", 1)[0].rsplit("/", 1)[-1]
+            or metadata.get("local_path")
+            or "",
+            description=metadata.get("description", ""),
+            url=metadata.get("url", ""),
+        ),
         "area": None,
         "course": None,
         "knowledge_objects": [],
