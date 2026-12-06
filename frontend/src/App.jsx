@@ -11,6 +11,28 @@ const initialFilters = {
   record_type: ""
 };
 
+function BarChart({ title, items }) {
+  const max = Math.max(1, ...items.map((item) => item.count));
+
+  return (
+    <article className="chart-card">
+      <h3>{title}</h3>
+      {items.length === 0 && <p className="chart-empty">Sem dados disponíveis.</p>}
+      {items.map((item) => (
+        <div className="bar-row" key={String(item.label)}>
+          <div className="bar-label">
+            <span>{item.label}</span>
+            <strong>{item.count.toLocaleString("pt-BR")}</strong>
+          </div>
+          <div className="bar-track">
+            <div className="bar-fill" style={{ width: `${item.count / max * 100}%` }} />
+          </div>
+        </div>
+      ))}
+    </article>
+  );
+}
+
 function App() {
   const [filters, setFilters] = useState(initialFilters);
   const [draft, setDraft] = useState(initialFilters);
@@ -19,6 +41,8 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [apiStatus, setApiStatus] = useState("checking");
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState("");
 
   const checkHealth = useCallback(async () => {
     try {
@@ -69,6 +93,28 @@ function App() {
   }, [checkHealth]);
 
   useEffect(() => {
+    async function loadAnalytics() {
+      setAnalyticsError("");
+      const params = new URLSearchParams();
+      ["year", "modality", "document_type"].forEach((key) => {
+        if (filters[key]) params.set(key, filters[key]);
+      });
+
+      try {
+        const response = await fetch(
+          `${API_URL}/api/v1/analytics?${params.toString()}`
+        );
+        if (!response.ok) throw new Error("Não foi possível carregar os indicadores.");
+        setAnalytics(await response.json());
+      } catch (err) {
+        setAnalyticsError(err.message);
+        setAnalytics(null);
+      }
+    }
+    loadAnalytics();
+  }, [filters]);
+
+  useEffect(() => {
     searchQuestions();
   }, [searchQuestions]);
 
@@ -109,6 +155,50 @@ function App() {
           <div><strong>{data.total.toLocaleString("pt-BR")}</strong><span>registros encontrados</span></div>
           <div><strong>{data.pages}</strong><span>páginas nesta busca</span></div>
         </div>
+      </section>
+
+      <section className="dashboard">
+        <div className="results-heading dashboard-heading">
+          <div>
+            <span className="eyebrow">VISÃO GERAL DO ACERVO</span>
+            <h2>Dashboard ENADE</h2>
+          </div>
+          <span className="result-count">Indicadores atualizados pela API</span>
+        </div>
+
+        {analyticsError && <div className="message error">{analyticsError}</div>}
+        {!analytics && !analyticsError && <div className="message">Carregando indicadores...</div>}
+
+        {analytics && (
+          <>
+            <div className="metric-grid">
+              <article className="metric-card">
+                <span>Registros encontrados</span>
+                <strong>{analytics.total_records.toLocaleString("pt-BR")}</strong>
+              </article>
+              <article className="metric-card">
+                <span>Questões extraídas</span>
+                <strong>{analytics.total_questions.toLocaleString("pt-BR")}</strong>
+              </article>
+              <article className="metric-card">
+                <span>Páginas extraídas</span>
+                <strong>{analytics.total_pages.toLocaleString("pt-BR")}</strong>
+              </article>
+              <article className="metric-card">
+                <span>Tipos de documento</span>
+                <strong>{analytics.by_document_type.length}</strong>
+              </article>
+            </div>
+
+            <div className="charts-grid">
+              <BarChart title="Registros por ano" items={analytics.by_year} />
+              <BarChart title="Registros por modalidade" items={analytics.by_modality} />
+              <BarChart title="Documentos" items={analytics.by_document_type} />
+              <BarChart title="Tipos de questão" items={analytics.by_question_type} />
+              <BarChart title="Tipos de registro" items={analytics.by_record_type} />
+            </div>
+          </>
+        )}
       </section>
 
       <section className="workspace">

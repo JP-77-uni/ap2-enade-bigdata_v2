@@ -124,3 +124,72 @@ def list_questions(
             for hit in result["hits"]["hits"]
         ],
     }
+
+
+
+@app.get("/api/v1/analytics")
+def get_analytics(
+    year: Optional[int] = Query(default=None, ge=2000, le=2100),
+    modality: Optional[str] = None,
+    document_type: Optional[str] = None,
+):
+    filters = []
+
+    if year is not None:
+        filters.append({"term": {"year": year}})
+    if modality:
+        filters.append({"term": {"modality.keyword": modality}})
+    if document_type:
+        filters.append({"term": {"document_type.keyword": document_type}})
+
+    payload = {
+        "size": 0,
+        "track_total_hits": True,
+        "query": {"bool": {"filter": filters}},
+        "aggs": {
+            "by_year": {"terms": {"field": "year", "size": 100, "order": {"_key": "asc"}}},
+            "by_modality": {"terms": {"field": "modality.keyword", "size": 50}},
+            "by_document_type": {"terms": {"field": "document_type.keyword", "size": 50}},
+            "by_question_type": {"terms": {"field": "question_type.keyword", "size": 50}},
+            "by_record_type": {"terms": {"field": "record_type.keyword", "size": 50}},
+        },
+    }
+
+    try:
+        response = session.post(
+            f"{ES_URL}/{INDEX}/_search",
+            json=payload,
+            timeout=30,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except requests.RequestException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Falha ao consultar as agregações do Elasticsearch.",
+        ) from exc
+
+    def buckets(name):
+        return [
+            {"label": item["key"], "count": item["doc_count"]}
+            for item in result["aggregations"][name]["buckets"]
+        ]
+
+    total_data = result["hits"]["total"]
+    total = total_data["value"] if isinstance(total_data, dict) else total_data
+
+    record_types = {
+        item["label"]: item["count"]
+        for item in buckets("by_record_type")
+    }
+
+    return {
+        "total_records": total,
+        "total_questions": record_types.get("question", 0),
+        "total_pages": record_types.get("page", 0),
+        "by_year": buckets("by_year"),
+        "by_modality": buckets("by_modality"),
+        "by_document_type": buckets("by_document_type"),
+        "by_question_type": buckets("by_question_type"),
+        "by_record_type": buckets("by_record_type"),
+    }
