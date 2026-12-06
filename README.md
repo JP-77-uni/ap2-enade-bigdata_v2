@@ -58,7 +58,7 @@ O projeto implementa um pipeline de dados que contempla:
 |---|---|
 | Apache Kafka | Mensageria e transporte dos registros |
 | Elasticsearch | Indexação, armazenamento e consultas |
-| Redis | Serviço de armazenamento em memória disponibilizado pela infraestrutura |
+| Redis | Gerenciamento de sessões autenticadas da API |
 | OpenLDAP | Gerenciamento de identidades |
 | Kerberos | Autenticação baseada em tickets |
 | Streaming | Publicação e consumo de mensagens |
@@ -242,6 +242,34 @@ enade-questions
 
 A indexação utiliza identificadores determinísticos para evitar duplicações decorrentes de reprocessamentos.
 
+### Tratamento de falhas e Dead Letter Queue (DLQ)
+
+O consumidor utiliza confirmação manual de offsets (`enable.auto.commit=False`).
+O offset original somente é confirmado após a indexação bem-sucedida no
+Elasticsearch ou após a publicação confirmada de uma mensagem permanente
+na fila de mensagens inválidas.
+
+O tópico utilizado para mensagens inválidas é `enade.questions.dlq`.
+
+O tratamento diferencia duas categorias:
+
+- **Falhas permanentes:** mensagens com JSON inválido ou registros rejeitados
+  por erros permanentes do Elasticsearch são encaminhados à DLQ.
+- **Falhas transitórias:** problemas temporários de conexão ou disponibilidade
+  não confirmam o offset, permitindo nova tentativa.
+
+Cada mensagem encaminhada à DLQ contém o tópico, a partição e o offset
+originais, a chave original, o conteúdo original codificado em Base64,
+o tipo e a descrição do erro e a data da ocorrência.
+
+A publicação na DLQ é confirmada antes do commit do offset original.
+Se a publicação falhar, o offset não é confirmado.
+
+A implementação foi validada com cinco testes automatizados do consumidor
+e um teste integrado com Kafka e autenticação Kerberos, incluindo o envio
+de uma mensagem JSON inválida e a conferência do envelope armazenado na DLQ.
+
+
 ## 8. API REST
 
 A API é implementada com FastAPI e consulta o Elasticsearch utilizando autenticação configurada para o serviço.
@@ -327,7 +355,13 @@ As permissões são separadas por perfil e função de serviço.
 
 ### Redis
 
-Serviço protegido por senha, com configuração de memória e política de eviction.
+Serviço utilizado pela API para gerenciamento de sessões autenticadas,
+protegido por senha e configurado com persistência AOF, limite de memória
+e política de eviction. As sessões possuem tempo de expiração (TTL) de
+1.800 segundos (30 minutos).
+
+**Limitações:** o Redis não está implementado como cache de consultas
+e não há carrinho de questões persistido por sessão.
 
 ### LDAP
 
@@ -375,6 +409,19 @@ TODOS OS TESTES DE SEGURANCA PASSARAM.
 ```
 
 Os testes automatizados da API e do pipeline são distintos dos testes de integração e segurança da infraestrutura.
+
+### Teste de autorização por perfil
+
+Foram realizados testes de autenticação LDAP e autorização na API:
+
+| Perfil | Autenticação | Acesso a `/api/v1/analytics` |
+|---|---:|---:|
+| Aluno | HTTP 200 | HTTP 403 |
+| Professor | HTTP 200 | HTTP 200 |
+
+O teste demonstra que usuários autenticados como alunos não podem acessar
+o endpoint de análise, enquanto professores possuem autorização para
+consultá-lo. O acesso não autorizado retorna HTTP 403 (Forbidden).
 
 ## 12. Resultados obtidos
 
@@ -428,15 +475,37 @@ Na execução validada do pipeline, foram publicados e indexados **3.884 registr
 
 Os números representam os registros existentes no índice na execução validada, não necessariamente o universo completo de documentos publicados pelo INEP.
 
+### Desempenho da API
+
+Foi realizado um teste com 100 requisições sequenciais à API, sem cache
+de consultas.
+
+| Métrica | Resultado |
+|---|---:|
+| Requisições realizadas | 100 |
+| Latência mínima | 8,90 ms |
+| Latência média | 20,38 ms |
+| p50 | 17,86 ms |
+| p95 | 34,26 ms |
+| p99 | 41,92 ms |
+| Latência máxima | 131,60 ms |
+
+**Limitações da avaliação:** o teste foi sequencial, não concorrente.
+Não foram realizadas medições de vazão de ingestão em documentos por
+segundo nem de taxa de acerto de cache de consultas. Portanto, esses
+resultados não comprovam o atendimento integral aos requisitos de
+desempenho sob carga concorrente.
+
 ## 13. Limitações conhecidas
 
 A coleta ainda é parcial.
 
 Na execução documentada:
 
-- 127 documentos foram identificados.
-- 42 documentos foram extraídos.
-- 85 downloads falharam.
+- 127 documentos foram identificados e processados.
+- 127 documentos foram extraídos com sucesso.
+- Nenhuma falha de extração foi registrada.
+- Foram extraídas 3.071 páginas.
 - Foram gerados 3.884 registros estruturados.
 
 Consequentemente, os resultados não devem ser interpretados como cobertura completa do acervo do ENADE.
